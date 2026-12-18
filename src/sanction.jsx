@@ -1,25 +1,28 @@
-/* Stage 3 — four-layer underwriting engine → in-principle sanction */
+/* Stage 4 — early BRE (four layers) → offer preview. In-principle sanction letter. */
 
 const RULE_CHIPS = ['K-01', 'K-04', 'B-03', 'B-05', 'KO-FRAUD', 'KO-PAN', 'BUREAU', 'REPAY', 'APPETITE', 'BANKING', 'FOIR', 'RESIDUAL', 'LTV', 'EMPLOY', 'EMPLOYER', 'RESIDENCE', 'FOIR-LOAN', 'LTV-LOAN', 'CAP', 'DEV-01', 'DEV-02', 'FRAUD-SC', 'TRIANG'];
 
 function Underwrite({ go }) {
-  const { log } = useJ();
-  return <Engine eyebrow="UJJIVAN DECISION ENGINE · HL-BRE-4.2" title="Deciding your in-principle sanction" chips={RULE_CHIPS} unit="checks run" total={5200}
+  const { sc, data, set, log } = useJ();
+  return <Engine eyebrow="UJJIVAN DECISION ENGINE · HL-BRE-4.2" title="Early BRE · building your offer" chips={RULE_CHIPS} unit="checks run" total={5200}
     stages={[
       { t: 'Layer 1 · Knock-outs', d: 'KYC, fraud, sanctions, current overdue, derogatory' },
       { t: 'Layer 2 · Risk scorecard', d: '10 factors · 1,000 points from verified data only' },
-      { t: 'Layer 3 · Eligibility', d: 'Smaller of what your salary repays and what the house allows' },
+      { t: 'Layer 3 · Eligibility', d: 'Smaller of what your income repays and what the house allows' },
       { t: 'Layer 4 · Deviation check', d: 'No exceptions needed → straight-through' },
-      { t: 'Issuing your sanction', d: 'Non-binding · valid 45 days' },
+      { t: 'Preparing your offer preview', d: `Lock it within ${TERMS.offerValidDays} days` },
     ]}
     onDone={() => {
+      const ask = data.ask || dealBase(sc).ask;
+      const o = offerFor(sc, coIncomeOf(data), data.tenure || DEAL.tenureYrs);
       log('L1', 'No knock-out hit (KYC, fraud, sanctions, B-03, B-05, multiple PAN)', 'PASS');
-      log('L2', 'Scorecard 740 / 1,000 → Grade B (10 short of A)', 'PASS');
-      log('L3', 'FOIR loan ₹33.1L · LTV loan ₹22.5L · ask ₹20L → ₹20L', 'PASS');
+      log('L2', `Scorecard ${TERMS.score} / 1,000 → Grade ${TERMS.grade} (10 short of A)`, 'PASS');
+      log('L3', `FOIR loan ${lakhS(o.foirLoan)} · LTV loan ${lakhS(o.ltvLoan)} · ask ${lakhS(ask)} → ${lakhS(Math.min(ask, o.elig))} (${o.limit}-limited)`, ask <= o.elig ? 'PASS' : 'SOFT');
       log('L4', 'No deviation required', 'PASS');
       log('FRAUD', 'Vendor fraud score < 400 · triangulation no field < 70', 'PASS');
-      log('S3', 'APPROVE_STP — in-principle sanction issued', 'PASS');
-      go('ips');
+      log('S4', `OFFER_PREVIEW up to ${lakhS(o.elig)} — not a sanction; lock to get the letter`, 'PASS');
+      set({ offerShown: true });
+      go('offer');
     }} />;
 }
 

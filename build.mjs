@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const src = (f) => readFileSync(join(root, 'src', f), 'utf8');
-const ORDER = ['data.jsx', 'kit.jsx', 'web.jsx', 'kyc.jsx', 'sanction.jsx', 'property.jsx', 'close.jsx', 'app.jsx'];
+const ORDER = ['data.jsx', 'kit.jsx', 'web.jsx', 'kyc.jsx', 'sanction.jsx', 'coapp.jsx', 'property.jsx', 'close.jsx', 'app.jsx'];
 
 const html = readFileSync(join(root, 'template.html'), 'utf8')
   .replace('/*__STYLES__*/', () => src('styles.css'))
