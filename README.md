@@ -2,7 +2,7 @@
 
 A clickable, buyer-side home-loan journey for the persona **Arjun Mehta** (salaried, Nagpur, buying a ₹25 lakh resale house with a ₹20 lakh loan), based on the *Home Loan STP Journey — BRE & Rule Book*.
 
-It runs inside an Android phone frame, with a side console showing the scenario, the journey stages and every rule as it fires.
+It runs inside an Android phone frame, with a side console showing the scenario, the nine journey stages and every rule as it fires.
 
 ## Run it
 
@@ -11,21 +11,34 @@ node build.mjs        # inlines src/ into index.html
 open index.html       # works straight from the file system (needs internet for React/Babel/fonts CDN)
 ```
 
-Deep links let you start anywhere: `index.html#<screen>&<scenario>`, for example `#final&sellerLoan` or `#prop&sellerQR`.
-- Screens: web, lead1, lead2, lead3, elig, kyc, uw, ips, prop, propEngine, cleared, final, sign, dcheck, reg, done.
+Deep links let you start anywhere: `index.html#<screen>&<scenario>`, for example `#offer&coappUplift`, `#final&sellerLoan` or `#prop&sellerQR`.
+- Screens: web, lead1, lead2, lead3, eligLoad, elig, kyc, kycDecision, fin, uw, offer, coapp, coappKyc, rerun, lock, ips, prop, propEngine, cleared, final, sign, dcheck, reg, done.
 - The console's stage list also jumps, filling in sensible defaults for the earlier stages.
 
 ## Journey
 
-| Stage | What Arjun sees |
-|---|---|
-| 1 · Lead & eligibility | ujjivansfb.in landing page → 3-screen lead form (mobile OTP, work and income, the home) → eligibility estimate with a down-payment slider |
-| 2 · KYC & financial data | Task hub: PAN, Aadhaar via DigiLocker, liveness selfie, then bureau + Account Aggregator + EPF with separate consents |
-| 3 · In-principle sanction | The four-layer decision engine, then the sanction letter with "how we decided" |
-| 4 · Property & seller | Property papers (OCR), seller invite (link, with the valuer's QR as fallback), valuer visit tracker, legal workstreams → property engine |
-| 5 · Final offer | Key Facts Statement (EN/HI/MR), read-to-end, accepted by OTP |
-| 6 · Sign & auto-pay | Aadhaar e-sign of the document pack (registered on NeSL), and an e-NACH mandate |
-| 7 · Disbursement | The 18 pre-disbursement checks, registration day at the sub-registrar, RTGS to the payee(s), welcome details |
+| Stage | Screens | What Arjun sees |
+|---|---|---|
+| 1 · Lead | `web`, `lead1`–`lead3`, `eligLoad`, `elig` | ujjivansfb.in landing page → 3-screen lead form (mobile OTP, work and income, the home, who will own it) → eligibility estimate with a down-payment slider. No PAN is asked in the lead. |
+| 2 · Applicant KYC | `kyc` | One hub: PAN → Aadhaar via DigiLocker → liveness selfie → consents (bureau and Account Aggregator on separate toggles; nothing fetched yet) → **Submit KYC** |
+| 3 · KYC decision & financial data | `kycDecision`, `fin` | A short engine on hard rules only (PAN, Aadhaar match, liveness, sanctions, bureau hard rules, fraud). PASS or MANUAL continues; FAIL ends with a neutral message and no fee. Then AA fetch (statement upload fallback), EPFO and three salary slips, and the four parallel lanes. |
+| 4 · Early BRE, offer & co-applicant | `uw`, `offer`, `coapp`, `coappKyc`, `rerun` | The four-layer engine ends in an **offer preview** (amount, rate, tenure options with EMI, valid 45 days once locked). Mandatory co-applicant check first, then a two-touch nudge. Co-applicants join by invite link or "do it with me" on the same phone; the offer is re-run with their income. |
+| 5 · Lock offer, login fee & letter | `lock`, `ips` | Pick amount and tenure, see the login fee (₹5,000 + GST = ₹5,900, non-refundable, one fee for all co-applicants) and pay by UPI, card or net banking. The in-principle letter issues straight after, listing co-applicants. |
+| 6 · Property & legal | `prop`, `propEngine`, `cleared` | Property papers (OCR), seller invite (link, with the valuer's QR as fallback), valuer visit tracker, legal workstreams → property engine |
+| 7 · Final offer & KFS | `final` | Key Facts Statement (EN/HI/MR), read-to-end, accepted by OTP |
+| 8 · e-Sign & mandate | `sign` | Aadhaar e-sign of the document pack (registered on NeSL), and an e-NACH mandate |
+| 9 · Disbursement | `dcheck`, `reg`, `done` | The 18 pre-disbursement checks, registration day at the sub-registrar, RTGS to the payee(s), welcome details |
+
+## Co-applicants
+
+All of the policy below is data in `src/data.jsx` (`PERSONAS`, `OCCUPATIONS`, `COAPP_NFB`, `mandatoryReason`, `tenureOk`).
+
+- **Mandatory** (the step opens straight away with a one-line reason and no skip) when the home has a co-owner (`owners !== 'Just me'`), when the persona needs one (informal: spouse, else an adult earning household member; NRI: one resident co-applicant), or when the chosen tenure runs past the persona's age limit at maturity (salaried 60). For the age case, a younger earning co-applicant keeps the tenure; otherwise the tenure is capped.
+- **Nudge, two touches.** Touch 1 appears the first time Arjun tries to raise the amount above the offer, or on Continue if the amount is never raised. It estimates the uplift as *their income × FOIR limit ÷ EMI per lakh* ("about ₹Y, subject to verification"). Touch 2 appears only after "No" and shows the amount and EMI difference left on the table. "Skip" goes to `lock`, and there is no third nudge. When the property value (LTV), not income, limits the offer, touch 1 says a co-applicant won't raise it, and touch 2 is never shown.
+- **Who can be added** depends on the applicant's persona (salaried, Prime and SE professional: spouse, parent, adult child or sibling; SE business: the same, with business partner left as an open policy question; cash salary: an earning household member; informal: one more family member; NRI: spouse or parent). The occupation sets financial or non-financial, and a financial co-applicant can be marked "don't count their income". The maximum is 2; after that, "Need more? Your RM can add them."
+- **Checks.** Every co-applicant gives a mobile OTP, PAN, Aadhaar, a selfie (also checked against the applicant's face) and bureau consent. A financial co-applicant adds AA consent and their own data lane. A non-financial one gets bureau hard rules only (`COAPP-NFB-01..09`). A failed co-applicant is removed, and the reasons go to them only. A failed co-owner goes to MANUAL review instead.
+- **Re-run guard.** If the re-run comes out lower than an already locked offer, the co-applicant's income is dropped and the locked offer kept.
+- **Fee rules.** No offer, no fee. A refer pays only after review gives an offer. A decline or KYC fail never pays. The RM can add a co-applicant until sanction, with no second fee.
 
 ## Scenarios (console dropdown)
 
@@ -38,6 +51,11 @@ Deep links let you start anywhere: `index.html#<screen>&<scenario>`, for example
 | Valuation 88% of price | Counter-offer at ₹19.8 lakh, accepted in the app |
 | Seller's house mortgaged | SBI foreclosure letter; the payout is split, the seller's lender first |
 | Seller misses the link | The valuer shows a geo-fenced QR on site; the seller completes verification there |
+| Bigger flat, co-applicant raises the offer | Price ₹45L, ask ₹36L. Arjun alone is capped by income (FOIR) at ₹33L. Touch 1 → add Kavya Mehta (wife, salaried, ₹38,000) with "Do it with me" → re-run lifts the offer to ₹36L |
+| Joint owner, co-applicant mandatory | Lead says "Jointly with spouse", so the co-applicant step opens with no skip. Kavya gets an invite link; Arjun locks and pays while Kavya is pending, and the offer re-runs when Kavya finishes (it stays at ₹22.5L, capped by the property value) |
+| Customer skips | Price ₹45L. Arjun drags the amount past ₹33L → touch 1 → No → touch 2 → Skip → locks ₹33L and pays |
+
+Demo chips on the phone also let you force a KYC-decision fail (stage 2 hub) and a co-applicant bureau fail (co-applicant KYC hub).
 
 ## BRE rule book console
 
@@ -46,13 +64,14 @@ Deep links let you start anywhere: `index.html#<screen>&<scenario>`, for example
 ## Source layout
 
 ```
-src/data.jsx      persona, deal, terms, scenarios, stages, maths (EMI, APR, LTV/FOIR, split payout)
+src/data.jsx      persona, co-applicant demo and policy, deal, terms, login fee, scenarios, stages, maths (EMI, APR, LTV/FOIR, offer, split payout)
 src/kit.jsx       shared UI: icons, logo mark, Android frame, loaders, engine, OTP, task cards, sheets
 src/web.jsx       stage 1 — website + lead form + eligibility
-src/kyc.jsx       stage 2 — KYC hub and sub-flows
-src/sanction.jsx  stage 3 — decision engine + in-principle sanction
-src/property.jsx  stage 4 — property hub, seller invite, valuer, property engine, counter-offer
-src/close.jsx     stages 5–7 — KFS, e-sign, e-NACH, pre-disbursement, registration, done
+src/kyc.jsx       stages 2–3 — KYC hub and sub-flows (reused for co-applicants), KYC decision, financial data
+src/sanction.jsx  stages 4–5 — early BRE engine, lock + login fee, in-principle letter
+src/coapp.jsx     stage 4 — offer preview, co-applicant nudge, co-applicant step and KYC, offer re-run
+src/property.jsx  stage 6 — property hub, seller invite, valuer, property engine, counter-offer
+src/close.jsx     stages 7–9 — KFS, e-sign, e-NACH, pre-disbursement, registration, done
 src/app.jsx       router, journey state, side console
 src/styles.css    theme
 ```
