@@ -1,8 +1,8 @@
-/* Stages 5–7 — KFS & final offer, e-sign + e-NACH, pre-disbursement checks, registration day, disbursal */
+/* Stages 7–9 — KFS & final offer, e-sign + e-NACH, pre-disbursement checks, registration day, disbursal */
 
 function FinalOffer({ go }) {
   const { sc, data, log } = useJ();
-  const d = dealFor(sc, data.ask || DEAL.ask, data.tenure || DEAL.tenureYrs);
+  const d = dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data));
   const [read, setRead] = useState(false); const [ack, setAck] = useState(false);
   const [otpOpen, setOtpOpen] = useState(false); const [otp, setOtp] = useState('');
   const [lang, setLang] = useState('EN');
@@ -65,7 +65,7 @@ function FinalOffer({ go }) {
 
 function SignHub({ go }) {
   const { sc, data, set } = useJ();
-  const d = dealFor(sc, data.ask || DEAL.ask, data.tenure || DEAL.tenureYrs);
+  const d = dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data));
   const [open, setOpen] = useState(null);
   const st = data.sign || {};
   const save = (k, v) => { set({ sign: { ...st, [k]: v } }); setOpen(null); };
@@ -74,7 +74,7 @@ function SignHub({ go }) {
   const n = (st.esign ? 1 : 0) + (st.enach ? 1 : 0);
   return (
     <div className="app">
-      <FlowHeader title="Sign & set up auto-pay" sub="One sitting · about 3 minutes" stepNo="Stage 6 / 7" pct={88} onBack={() => go('final')} />
+      <FlowHeader title="Sign & set up auto-pay" sub="One sitting · about 3 minutes" stepNo={`Stage 8 / ${STAGE_COUNT}`} pct={88} onBack={() => go('final')} />
       <div className="scroll"><div className="flow-body">
         <div className="hub-intro">Your loan documents are signed digitally with Aadhaar. The <b>sale deed</b> itself is signed in person at the sub-registrar — the law requires that.</div>
         <HubProgress done={n} total={2} />
@@ -184,13 +184,13 @@ function DCheck({ go }) {
         ['D-11', 'Sub-registrar slot fixed · draft deed vetted'], ['D-12', 'Draft deed parties, schedule, price match'], ['D-13', 'Processing fee + GST collected'],
         ['D-14', 'Insurance opted out'], ['D-15', 'Amount ≤ sanction ≤ LTV cap'], ['D-16', 'RTGS to payee'], ['D-17', 'Loan account & schedule created'], ['D-18', 'KFS ack, consents, screening ≤ 24 h']]
         .forEach(([a, b]) => log(a, b, a === 'D-10' && sc === 'sellerLoan' ? 'FLAG' : 'PASS'));
-      log('S7', 'DISBURSEMENT_READY', 'PASS'); go('reg');
+      log('S9', 'DISBURSEMENT_READY', 'PASS'); go('reg');
     }} />;
 }
 
 function Registration({ go }) {
   const { sc, data, log } = useJ();
-  const d = dealFor(sc, data.ask || DEAL.ask, data.tenure || DEAL.tenureYrs);
+  const d = dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data));
   const R = TERMS.registration;
   const [live, setLive] = useState(false); const [t, setT] = useState(0);
   const steps = [['Sale deed registered', 'You and the seller sign before the sub-registrar'], ['Originals handed over', '2026 sale deed · 2011 gift deed · 1998 allotment — against acknowledgement'],
@@ -202,7 +202,7 @@ function Registration({ go }) {
   }, [live, t]);
   return (
     <div className="app">
-      <FlowHeader title="You're disbursement-ready" sub="All 18 checks passed" stepNo="Stage 7 / 7" pct={96} />
+      <FlowHeader title="You're disbursement-ready" sub="All 18 checks passed" stepNo={`Stage 9 / ${STAGE_COUNT}`} pct={96} />
       <div className="scroll"><div className="flow-body">
         {!live ? <Fragment>
           <div className="sub-lede"><div className="sl-ic ok"><Check s={24} /></div><h2>See you at the sub-registrar</h2>
@@ -228,7 +228,7 @@ function Registration({ go }) {
 
 function Done({ restart }) {
   const { sc, data } = useJ();
-  const d = dealFor(sc, data.ask || DEAL.ask, data.tenure || DEAL.tenureYrs);
+  const d = dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data));
   return (
     <div className="app">
       <div className="scroll"><div className="done-wrap" style={{ justifyContent: 'flex-start', paddingTop: 30 }}>

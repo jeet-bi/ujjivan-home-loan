@@ -64,7 +64,7 @@ function Lead1({ go }) {
   const ok = verified && f.name && f.dob && f.email;
   return (
     <div className="app">
-      <FlowHeader title="About you" sub="Name exactly as on your PAN" stepNo="1 / 3" pct={14} onBack={() => go('web')} />
+      <FlowHeader title="About you" sub="Name as on your ID documents" stepNo="1 / 3" pct={14} onBack={() => go('web')} />
       <div className="scroll"><div className="flow-body">
         <div className="field">
           <div className="lab">Mobile number {verified && <span className="verified-pill"><Check s={9} /> Verified</span>}</div>
@@ -78,7 +78,7 @@ function Lead1({ go }) {
             <ResendLine />
           </div>
         )}
-        <div className="field"><div className="lab">Full name (as on PAN)</div>
+        <div className="field"><div className="lab">Full name (as on your ID)</div>
           <div className="ctrl"><input placeholder="e.g. Arjun Ramesh Mehta" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div></div>
         <div className="row2">
           <div className="field"><div className="lab">Date of birth</div>
@@ -142,19 +142,21 @@ function Lead2({ go }) {
 
 /* Lead screen 3 — the home you're buying + consents */
 function Lead3({ go }) {
-  const { data, set, log } = useJ();
+  const { sc, data, set, log } = useJ();
+  const b = dealBase(sc);
   const [f, setF] = useState({
     purpose: 'resale', ptype: 'Independent house', pin: data.pin || '', price: data.price || '', loan: data.loan || '',
-    tenure: 20, sellerType: 'Individual', rel: data.rel || '', owners: 'Just me',
+    tenure: 20, sellerType: 'Individual', rel: data.rel || '', owners: data.owners || 'Just me',
   });
   const [c, setC] = useState({ comms: false, terms: false });
-  const fill = () => setF({ ...f, pin: '440015', price: '2500000', loan: '2000000', rel: 'Neighbour' });
+  const fill = () => setF({ ...f, pin: DEAL.pin, price: String(b.price), loan: String(b.ask), rel: 'Neighbour', owners: sc === 'coappMandatory' ? 'Jointly with spouse' : f.owners });
   const price = +f.price || 0, loan = +f.loan || 0, cap = ltvCap(price) * price;
   const ok = f.pin.length === 6 && price && loan && f.rel && c.comms && c.terms;
   const maxT = Math.min(30, 60 - ARJUN.age);
   const submit = () => {
     if (!ok) return;
     set({ ...f, ask: Math.min(loan, cap), tenure: f.tenure });
+    if (f.owners !== 'Just me') log('L-11', `Owners: ${f.owners.toLowerCase()} → co-applicant mandatory after the offer`, 'FLAG');
     log('L-02', `Age ${ARJUN.age} + ${f.tenure} yrs = ${ARJUN.age + f.tenure} ≤ 60`, 'PASS');
     log('L-03', `PIN ${f.pin} serviceable · branch ≤ 50 km`, 'PASS');
     log('L-04', `${f.ptype}, value ${lakhS(price)} within ₹5L–₹5Cr`, 'PASS');
@@ -198,7 +200,7 @@ function Lead3({ go }) {
         </div>
         <div className="field"><div className="lab">Who will own the home?</div>
           <Seg value={f.owners} onChange={(v) => setF({ ...f, owners: v })} options={['Just me', 'Jointly with spouse']} />
-          {f.owners !== 'Just me' && <div className="hint">Every co-owner must also be a co-applicant — we&rsquo;ll send your spouse a short link. Some states offer a stamp-duty concession for women co-owners.</div>}
+          {f.owners !== 'Just me' && <div className="hint">Every co-owner must be a co-applicant. You&rsquo;ll add them after you see your offer, by invite or with you on this phone.</div>}
         </div>
         <div className="center" style={{ marginBottom: 12 }}><DemoChip onClick={fill}>Fill Arjun&rsquo;s deal</DemoChip></div>
         <div className="consents">
@@ -215,11 +217,11 @@ function Lead3({ go }) {
 
 /* Indicative eligibility — conservative on purpose (declared income −10%, rate +0.50%, FOIR grid −5%) */
 function Eligibility({ go }) {
-  const { data, set } = useJ();
-  const price = +data.price || DEAL.price;
+  const { sc, data, set } = useJ();
+  const price = +data.price || dealBase(sc).price;
   const inc = +data.income || ARJUN.net, emis = +data.emis || 0;
   const self = data.emp && data.emp !== 'Salaried';
-  const [dp, setDp] = useState(price - (data.ask || DEAL.ask));
+  const [dp, setDp] = useState(price - (data.ask || dealBase(sc).ask));
   const [ten, setTen] = useState(data.tenure || 20);
   const capPct = ltvCap(price), minDp = Math.round(price * (1 - capPct));
   const ask = price - dp, m = ten * 12;
@@ -256,17 +258,17 @@ function Eligibility({ go }) {
         </div>
         {!fits && (
           <div className="info-note warn" style={{ marginTop: 14 }}><span className="ni"><Ic k="info" s={16} /></span>
-            <span>To fit, try a bigger down payment or a longer tenure — or add an earning co-applicant in the next step.</span></div>
+            <span>To fit, try a bigger down payment or a longer tenure. You can also add an earning co-applicant once you see your offer.</span></div>
         )}
-        <div className="o2-sec">What happens next · about 5 minutes</div>
+        <div className="o2-sec">What happens next · about 8 minutes</div>
         <div className="bens">
-          {['Verify PAN and Aadhaar (DigiLocker) and take a selfie', 'Approve a one-time read of your salary account via Account Aggregator', 'Get an in-principle sanction on screen'].map((t) => (
+          {['Verify PAN, Aadhaar and selfie', 'Approve bank data', 'See your offer', `Lock it with a small login fee (${inr(TERMS.loginFee.total)} incl. GST)`].map((t) => (
             <div className="ben" key={t}><span className="tick"><Check s={11} /></span>{t}</div>
           ))}
         </div>
         <div className="hint" style={{ marginTop: 10 }}>Keep handy: PAN, your Aadhaar-linked mobile and your salary bank&rsquo;s net-banking OTP.</div>
       </div></div>
-      <div className="cta-bar"><button className={'btn' + (fits ? '' : ' off')} onClick={() => { if (!fits) return; set({ ask, tenure: ten }); go('kyc'); }}>Verify &amp; get my sanction <Ic k="arrow" s={16} c="#fff" /></button></div>
+      <div className="cta-bar"><button className="btn" onClick={() => { set({ ask, tenure: ten }); go('kyc'); }}>Verify &amp; see my offer <Ic k="arrow" s={16} c="#fff" /></button></div>
     </div>
   );
 }

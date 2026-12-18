@@ -1,4 +1,4 @@
-/* Stage 4 — property valuation, legal and seller due diligence (buyer's view) */
+/* Stage 6 — property valuation, legal and seller due diligence (buyer's view) */
 
 function PropHub({ go }) {
   const { sc, data, set, log } = useJ();
@@ -13,9 +13,9 @@ function PropHub({ go }) {
   const n = [p.docs, p.seller, p.valuer, legal].filter(Boolean).length;
   return (
     <div className="app">
-      <FlowHeader title="Property & seller checks" sub="Five checks run in parallel · 2–5 working days" stepNo="Stage 4 / 7" pct={70} onBack={() => go('ips')} />
+      <FlowHeader title="Property & seller checks" sub="Five checks run in parallel · 2–5 working days" stepNo={`Stage 6 / ${STAGE_COUNT}`} pct={70} onBack={() => go('ips')} />
       <div className="scroll"><div className="flow-body">
-        <div className="hub-intro">Your sanction for <b>{lakh(Math.min(data.ask || DEAL.ask, 0.9 * DEAL.price))}</b> is ready. Now we make sure the house is worth it, the title is clean and the money reaches the right person.</div>
+        <div className="hub-intro">Your sanction for <b>{lakh(dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data)).sanctioned)}</b> is ready. Now we make sure the house is worth it, the title is clean and the money reaches the right person.</div>
         <HubProgress done={n} total={4} />
         <Task icon="doc" name="Property papers" tag="You" desc="Agreement to sell, seller’s deed, tax receipt — photos are fine." done={p.docs} onOpen={() => setOpen('docs')} />
         <Task icon="users" name="Seller verification" tag="Seller" tagOr desc={`Invite ${DEAL.seller.split(' ')[0]} to verify ownership and bank details.`} done={p.seller} wait={p.sellerWait} onOpen={() => setOpen('seller')} />
@@ -213,17 +213,17 @@ function ValuerVisit({ onClose, onDone }) {
 }
 
 function PropEngine({ go }) {
-  const { sc, log } = useJ();
-  const d = dealFor(sc);
+  const { sc, data, log } = useJ();
+  const d = dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data));
   return <Engine eyebrow="PROPERTY DECISION · P-RULES" title="Clearing your property" total={4800}
     chips={['P-01', 'P-02', 'P-03', 'P-04', 'P-05', 'P-06', 'P-07', 'P-08', 'P-09', 'P-10', 'P-11', 'P-12', 'P-13', 'P-14', 'P-15', 'P-16']} unit="property rules"
     stages={[{ t: 'Valuation vs price', d: 'Valuation, circle rate, residual life, deviations' }, { t: 'Title chain', d: '30-year look-back · no GPA-only transfers' },
       { t: 'Seller = owner', d: 'KYC vs deed, mutation, tax receipt · all co-owners' }, { t: 'Encumbrance & litigation', d: 'EC, CERSAI, eCourts' }, { t: 'Neighbour-sale checks', d: 'Related party, token trail, geo-tag' }]}
     onDone={() => {
-      const pct = Math.round(d.valuation / DEAL.price * 100);
+      const pct = Math.round(d.valuation / d.price * 100);
       log('P-01', `Valuation ${lakhS(d.valuation)} = ${pct}% of price${pct < 90 ? ' → LTV on valuation, counter-offer' : ''}`, pct < 90 ? 'SOFT' : 'PASS');
       log('P-02', `${pct}% ≤ 120% — no under-declaration signal`, 'PASS');
-      log('P-03', 'Price ₹25L ≥ guideline ₹23.4L', 'PASS');
+      log('P-03', `Price ${lakhS(d.price)} ≥ guideline ${lakhS(d.guideline)}`, 'PASS');
       log('P-04', 'Residual life 42 yrs ≥ tenure + 5', 'PASS');
       log('P-05', 'Construction deviation 0%', 'PASS');
       log('P-07', 'Registered chain 1998 → 2011 → seller', 'PASS');
@@ -233,31 +233,31 @@ function PropEngine({ go }) {
       log('P-12', 'No family link (surname, father, address, transfers)', 'PASS');
       log('P-13', 'Token IMPS to SURESH K JAIN · name 91', 'PASS');
       log('P-15', 'Seller resident — no s.195 TDS; price < ₹50L so no s.194-IA', 'PASS');
-      log('S4', 'Property cleared straight-through', 'PASS');
+      log('S6', 'Property cleared straight-through', 'PASS');
       go('cleared');
     }} />;
 }
 
 function Cleared({ go }) {
   const { sc, data, set, log } = useJ();
-  const d = dealFor(sc, data.ask || DEAL.ask, data.tenure || DEAL.tenureYrs);
+  const d = dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data));
   const low = sc === 'valLow';
   return (
     <div className="app">
-      <FlowHeader title={low ? 'Property cleared — revised amount' : 'Your property is cleared'} sub="Legal, technical and seller checks complete" stepNo="Stage 4 / 7" pct={78} onBack={() => go('prop')} />
+      <FlowHeader title={low ? 'Property cleared — revised amount' : 'Your property is cleared'} sub="Legal, technical and seller checks complete" stepNo={`Stage 6 / ${STAGE_COUNT}`} pct={78} onBack={() => go('prop')} />
       <div className="scroll"><div className="flow-body">
         {low ? (
           <Fragment>
             <div className="sub-lede"><div className="sl-ic warn"><Ic k="scale" s={24} c="#fff" /></div><h2>The valuer put the house at {lakh(d.valuation)}</h2>
-              <p>That&rsquo;s {Math.round(d.valuation / DEAL.price * 100)}% of your agreed price. RBI lets us fund up to 90% of the <b>lower</b> of price and valuation, so your loan comes down slightly.</p></div>
-            <KV rows={[['Agreed price', inr(DEAL.price)], ['Valuation', inr(d.valuation)], ['Loan (90% of valuation)', <b style={{ color: 'var(--od)' }}>{inr(d.sanctioned)}</b>], ['Your own contribution', inr(d.own)], ['New EMI', inr(d.emi)]]} />
+              <p>That&rsquo;s {Math.round(d.valuation / d.price * 100)}% of your agreed price. RBI lets us fund up to 90% of the <b>lower</b> of price and valuation, so your loan comes down slightly.</p></div>
+            <KV rows={[['Agreed price', inr(d.price)], ['Valuation', inr(d.valuation)], ['Loan (90% of valuation)', <b style={{ color: 'var(--od)' }}>{inr(d.sanctioned)}</b>], ['Your own contribution', inr(d.own)], ['New EMI', inr(d.emi)]]} />
             <div className="info-note"><span className="ni"><Ic k="info" s={16} /></span><span>You could also renegotiate the price with the seller — if the agreement changes, we&rsquo;ll recompute instantly.</span></div>
           </Fragment>
         ) : (
           <Fragment>
             <div className="sub-lede"><div className="sl-ic ok"><Check s={24} /></div><h2>Everything checks out</h2><p>The house, its papers and the seller are verified. Your loan stays at <b>{inr(d.sanctioned)}</b>.</p></div>
             <div className="bens">
-              {[`Valued at ${lakh(d.valuation)} — ${Math.round(d.valuation / DEAL.price * 100)}% of your price (we use the lower, ₹25 lakh)`, 'Above the government guideline value of ₹23.4 lakh',
+              {[`Valued at ${lakh(d.valuation)} — ${Math.round(d.valuation / d.price * 100)}% of your price (we use the lower, ${lakh(d.value)})`, `Above the government guideline value of ${lakh(d.guideline)}`,
                 '18-year-old RCC house with 42 years of life left · built as per plan', 'Clean title: 1998 allotment → 2011 gift deed → seller', 'No loan, charge or court case on the property',
                 `Seller matches the deed (96) and the bank account is his`, `Your ₹1 lakh token reached the seller’s account`, `Valuer was ${DEAL.geoFromApplicant} m from your home — fits a neighbour sale`]
                 .map((t) => <div className="ben" key={t}><span className="tick"><Check s={11} /></span>{t}</div>)}

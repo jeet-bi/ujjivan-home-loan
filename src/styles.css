@@ -48,7 +48,7 @@ button { font-family: inherit; }
 .log-row .tx { flex: 1; color: #C6DCDD; }
 .log-row .oc { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; padding: 2px 6px; border-radius: 6px; flex-shrink: 0; }
 .oc.PASS { background: #0F3D2C; color: #6EE0AE; } .oc.FLAG, .oc.SOFT { background: #3D2D0F; color: #F5C46B; }
-.oc.REFER { background: #13304F; color: #8CB8F2; } .oc.INFO { background: #173A3D; color: #9CC6C9; }
+.oc.REFER, .oc.MANUAL { background: #13304F; color: #8CB8F2; } .oc.FAIL { background: #4A1717; color: #F2A0A0; } .oc.INFO { background: #173A3D; color: #9CC6C9; }
 .log-empty { font-size: 12px; color: #6E9599; }
 .kbd-note { font-size: 11px; color: #6E9599; line-height: 1.5; }
 

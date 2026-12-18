@@ -63,7 +63,7 @@ button { font-family: inherit; }
 .log-row .tx { flex: 1; color: #C6DCDD; }
 .log-row .oc { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; padding: 2px 6px; border-radius: 6px; flex-shrink: 0; }
 .oc.PASS { background: #0F3D2C; color: #6EE0AE; } .oc.FLAG, .oc.SOFT { background: #3D2D0F; color: #F5C46B; }
-.oc.REFER { background: #13304F; color: #8CB8F2; } .oc.INFO { background: #173A3D; color: #9CC6C9; }
+.oc.REFER, .oc.MANUAL { background: #13304F; color: #8CB8F2; } .oc.FAIL { background: #4A1717; color: #F2A0A0; } .oc.INFO { background: #173A3D; color: #9CC6C9; }
 .log-empty { font-size: 12px; color: #6E9599; }
 .kbd-note { font-size: 11px; color: #6E9599; line-height: 1.5; }
 
@@ -551,6 +551,7 @@ const ARJUN = {
   bank: 'HDFC Bank', acct: 'XXXXXX4417', ifsc: 'HDFC0001234',
   altBank: 'ICICI Bank', altAcct: 'XXXXXX9150',
   uan: '1009XXXXXX21', cibil: 762,
+  dobText: '17 Mar 1994', gender: 'Male', initials: 'AM', aadhaarFull: '5284 7190 4821',
 };
 
 const DEAL = {
@@ -569,7 +570,76 @@ const TERMS = {
   registration: { office: 'Sub-Registrar Office, Nagpur (Urban-2)', date: 'Mon, 19 Oct 2026', time: '11:30 AM', exec: 'Priya Kulkarni', execPh: '+91 90110 4XXXX' },
   valuer: { name: 'R. Deshmukh & Associates', id: 'EMP-V-221' },
   utr: 'SBINR52026101900048213', loanAc: 'UJHL0004821', vault: 'VLT-NGP-0482-17',
+  loginFee: { base: 5000, gst: 900, total: 5900, payLinkHrs: 24 }, // illustrative; one fee covers all co-applicants
+  offerValidDays: 45, ipsValidTill: '21 Nov 2026',
 };
+
+/* Scenario overrides for the deal (bigger flat, income-limited) */
+const SC_DEAL = {};
+const dealBase = (sc) => ({ ...DEAL, ...(SC_DEAL[sc] || {}) });
+
+/* Co-applicant demo: Arjun's wife */
+const COAPP_DEMO = {
+  name: 'Kavya Arjun Mehta', first: 'Kavya', rel: 'Spouse', occ: 'Salaried', age: 29,
+  net: 38000, cibil: 781, mobile: '98765 11220', mobileMasked: '+91 98765 ••220', pan: 'BKCPM5678L',
+  dobText: '04 Aug 1997', gender: 'Female', initials: 'KM', aadhaarFull: '6193 2047 7732', aadhaarLast4: '7732',
+  employer: 'Orange City Diagnostics Pvt Ltd', address: 'House 14, Gali No 3, Shanti Nagar, Nagpur 440015',
+};
+const MAX_COAPPS = 2;
+const SALARY_SLIPS = ['Jul 2026', 'Aug 2026', 'Sep 2026'];
+const FIN_DONE = 'CIBIL 762 · salary ₹65,000 verified · EPF active · 3 slips';
+
+/* Applicant persona → co-applicant policy. need: who is mandatory beyond co-owners. */
+const PERSONAS = {
+  salaried: { label: 'Salaried', ageLimit: 60, need: null, offered: ['Spouse', 'Parent', 'Adult child', 'Sibling'] },
+  prime: { label: 'Salaried · Prime', ageLimit: 60, need: null, offered: ['Spouse', 'Parent', 'Adult child', 'Sibling'] },
+  seProf: { label: 'Self-employed professional', ageLimit: 65, need: null, offered: ['Spouse', 'Parent', 'Adult child', 'Sibling'] },
+  seBiz: { label: 'Self-employed business', ageLimit: 65, need: null, offered: ['Spouse', 'Parent', 'Adult child', 'Sibling'], note: 'Business partner not offered as a co-applicant (open policy question).' },
+  cashSalary: { label: 'Cash salary', ageLimit: 60, need: null, offered: ['Earning household member'], nudgeAlways: true },
+  informal: { label: 'Informal income', ageLimit: 60, need: 'spouseOrEarner', offered: ['Spouse', 'Adult earning household member', 'One more family member'] },
+  nri: { label: 'NRI', ageLimit: 60, need: 'resident', offered: ['Spouse', 'Parent'] },
+};
+const EMP_PERSONA = { 'Salaried': 'salaried', 'Self-employed professional': 'seProf', 'Self-employed business': 'seBiz' };
+const personaOf = (data) => PERSONAS[EMP_PERSONA[data.emp] || 'salaried'];
+
+/* Occupation → financial (income can count) or not, and the data lane we run for them */
+const OCCUPATIONS = [
+  { v: 'Salaried', fin: true, lane: 'AA + EPFO' }, { v: 'Cash salary', fin: true, lane: 'AA + employer letter' },
+  { v: 'Professional', fin: true, lane: 'GST + ITR' }, { v: 'Business owner', fin: true, lane: 'GST + ITR' },
+  { v: 'Informal', fin: true, lane: 'AA + field visit' }, { v: 'Working abroad', fin: true, lane: 'NRE/NRO via AA' },
+  { v: 'Pensioner', fin: true, lane: 'AA pension credits' }, { v: 'Homemaker', fin: false },
+  { v: 'Student', fin: false }, { v: 'Retired, no pension', fin: false },
+];
+const occOf = (v) => OCCUPATIONS.find((o) => o.v === v) || OCCUPATIONS[0];
+
+/* Non-financial co-applicant: bureau hard rules only */
+const COAPP_NFB = [
+  ['COAPP-NFB-01', 'PAN valid & operative'], ['COAPP-NFB-02', 'PAN–Aadhaar name & DOB match'],
+  ['COAPP-NFB-03', 'Liveness & face match ≥ 80'], ['COAPP-NFB-04', "Face is not the applicant's"],
+  ['COAPP-NFB-05', 'Sanctions / PEP / wilful defaulter: no hit'], ['COAPP-NFB-06', 'No current overdue'],
+  ['COAPP-NFB-07', 'No write-off or settlement in 36 months'], ['COAPP-NFB-08', 'No 90+ DPD in 24 months'],
+  ['COAPP-NFB-09', 'Fraud score below threshold'],
+];
+
+/* Mandatory co-applicant: returns a one-line reason, or null */
+const activeCoapps = (data) => (data.coapps || []).filter((c) => c.status !== 'failed');
+function mandatoryReason(data) {
+  const p = personaOf(data);
+  if (data.owners && data.owners !== 'Just me') return "You'll own the home jointly, and every co-owner must be a co-applicant.";
+  if (p.need === 'spouseOrEarner') return data.married !== false ? 'Informal-income loans need your spouse as a co-applicant.' : 'Informal-income loans need an adult earning household member as a co-applicant.';
+  if (p.need === 'resident') return 'NRI loans need one co-applicant who lives in India.';
+  return null;
+}
+/* Age at maturity: applicant, or a younger earning co-applicant, must be within the persona limit */
+const tenureOk = (data, yrs) => {
+  const lim = personaOf(data).ageLimit;
+  return ARJUN.age + yrs <= lim || activeCoapps(data).some((c) => c.financial && c.age && c.age + yrs <= lim);
+};
+const maxTenureAlone = (data) => Math.min(30, personaOf(data).ageLimit - ARJUN.age);
+const TENURE_OPTIONS = [15, 20, 25, 30];
+
+/* Co-applicant income that counts: verified, financial, not excluded */
+const coIncomeOf = (data) => (data.coapps || []).filter((c) => c.status === 'done' && c.financial && c.countIncome).reduce((s, c) => s + (c.net || 0), 0);
 
 const SELLER_LENDER = { name: 'SBI Home Loans', foreclosure: 640000, acct: 'SBI loan a/c XXXX7731' };
 
@@ -584,19 +654,24 @@ const SCENARIOS = [
 ];
 
 const STAGES = [
-  { n: 1, name: 'Lead & eligibility', start: 'web', human: '' },
-  { n: 2, name: 'KYC & financial data', start: 'kyc', human: '' },
-  { n: 3, name: 'In-principle sanction', start: 'uw', human: '' },
-  { n: 4, name: 'Property & seller checks', start: 'prop', human: 'Valuer visit' },
-  { n: 5, name: 'Final offer & KFS', start: 'final', human: '' },
-  { n: 6, name: 'e-Sign & auto-pay', start: 'sign', human: '' },
-  { n: 7, name: 'Disbursement', start: 'dcheck', human: 'Registration day' },
+  { n: 1, name: 'Lead', start: 'web', human: '' },
+  { n: 2, name: 'Applicant KYC', start: 'kyc', human: '' },
+  { n: 3, name: 'KYC decision & financial data', start: 'kycDecision', human: '' },
+  { n: 4, name: 'Early BRE, offer & co-applicant', start: 'uw', human: '' },
+  { n: 5, name: 'Lock offer, login fee & letter', start: 'lock', human: '' },
+  { n: 6, name: 'Property & legal', start: 'prop', human: 'Valuer visit' },
+  { n: 7, name: 'Final offer & KFS', start: 'final', human: '' },
+  { n: 8, name: 'e-Sign & mandate', start: 'sign', human: '' },
+  { n: 9, name: 'Disbursement', start: 'dcheck', human: 'Registration day' },
 ];
+const STAGE_COUNT = STAGES.length;
 
 const SCREEN_STAGE = {
   web: 1, lead1: 1, lead2: 1, lead3: 1, eligLoad: 1, elig: 1,
-  kyc: 2, uw: 3, ips: 3, prop: 4, propEngine: 4, cleared: 4,
-  final: 5, sign: 6, dcheck: 7, reg: 7, done: 7,
+  kyc: 2, kycDecision: 3, fin: 3,
+  uw: 4, offer: 4, coapp: 4, coappKyc: 4, rerun: 4,
+  lock: 5, ips: 5, prop: 6, propEngine: 6, cleared: 6,
+  final: 7, sign: 8, dcheck: 9, reg: 9, done: 9,
 };
 
 /* ── maths ── */
@@ -614,10 +689,26 @@ const aprFor = (p, emi, m, fees) => {
   return (lo + hi) / 2;
 };
 
+/* Offer from the early BRE: the smaller of what income repays (FOIR) and what the house allows (LTV on price) */
+function offerFor(sc, coInc = 0, tenureYrs = DEAL.tenureYrs) {
+  const b = dealBase(sc), m = tenureYrs * 12, epl = emiPerLakh(TERMS.cardRate, m);
+  const inc = ARJUN.net + coInc, foirPct = foirCap(inc);
+  const foirLoan = Math.max(0, inc * foirPct / 100 - ARJUN.existingEmi) / epl * 1e5;
+  const ltvLoan = ltvCap(b.price) * b.price;
+  const elig = Math.floor(Math.min(foirLoan, ltvLoan) / 10000) * 10000;
+  return { elig, foirLoan, ltvLoan, limit: foirLoan < ltvLoan ? 'FOIR' : 'LTV', foirPct, inc, epl, price: b.price };
+}
+/* Nudge estimate: their income × FOIR limit ÷ EMI per lakh, capped by the house */
+function coappEstimate(o, earn) {
+  const uplift = earn * o.foirPct / 100 / o.epl * 1e5;
+  return Math.floor(Math.min(o.foirLoan + uplift, o.ltvLoan) / 10000) * 10000;
+}
+
 /* Final numbers for the selected scenario */
-function dealFor(sc, ask = DEAL.ask, tenureYrs = DEAL.tenureYrs) {
-  const valuation = sc === 'valLow' ? 2200000 : DEAL.valuation;
-  const value = Math.min(DEAL.price, valuation);
+function dealFor(sc, ask = DEAL.ask, tenureYrs = DEAL.tenureYrs, coInc = 0) {
+  const b = dealBase(sc);
+  const valuation = sc === 'valLow' ? 2200000 : b.valuation;
+  const value = Math.min(b.price, valuation);
   const sanctioned = Math.min(ask, ltvCap(value) * value);
   const m = tenureYrs * 12;
   const emi = emiFor(sanctioned, TERMS.cardRate, m);
@@ -628,8 +719,8 @@ function dealFor(sc, ask = DEAL.ask, tenureYrs = DEAL.tenureYrs) {
     : [{ to: DEAL.seller, ac: `${DEAL.sellerBank} ${DEAL.sellerAcct}`, amt: sanctioned, note: 'Sale consideration' }];
   return {
     valuation, value, sanctioned, m, emi, fees, apr: aprFor(sanctioned, Math.round(emi), m, fees),
-    own: DEAL.price - sanctioned, ltv: sanctioned / DEAL.price * 100,
-    foir: (emi + ARJUN.existingEmi) / ARJUN.net * 100, foirLater: emi / ARJUN.net * 100,
+    own: b.price - sanctioned, ltv: sanctioned / b.price * 100, price: b.price, guideline: b.guideline,
+    foir: (emi + ARJUN.existingEmi) / (ARJUN.net + coInc) * 100, foirLater: emi / (ARJUN.net + coInc) * 100,
     mandateMax: Math.ceil(emi * 1.5 / 100) * 100, split,
   };
 }
@@ -1042,7 +1133,7 @@ function Lead1({ go }) {
   const ok = verified && f.name && f.dob && f.email;
   return (
     <div className="app">
-      <FlowHeader title="About you" sub="Name exactly as on your PAN" stepNo="1 / 3" pct={14} onBack={() => go('web')} />
+      <FlowHeader title="About you" sub="Name as on your ID documents" stepNo="1 / 3" pct={14} onBack={() => go('web')} />
       <div className="scroll"><div className="flow-body">
         <div className="field">
           <div className="lab">Mobile number {verified && <span className="verified-pill"><Check s={9} /> Verified</span>}</div>
@@ -1056,7 +1147,7 @@ function Lead1({ go }) {
             <ResendLine />
           </div>
         )}
-        <div className="field"><div className="lab">Full name (as on PAN)</div>
+        <div className="field"><div className="lab">Full name (as on your ID)</div>
           <div className="ctrl"><input placeholder="e.g. Arjun Ramesh Mehta" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div></div>
         <div className="row2">
           <div className="field"><div className="lab">Date of birth</div>
@@ -1120,19 +1211,21 @@ function Lead2({ go }) {
 
 /* Lead screen 3 — the home you're buying + consents */
 function Lead3({ go }) {
-  const { data, set, log } = useJ();
+  const { sc, data, set, log } = useJ();
+  const b = dealBase(sc);
   const [f, setF] = useState({
     purpose: 'resale', ptype: 'Independent house', pin: data.pin || '', price: data.price || '', loan: data.loan || '',
-    tenure: 20, sellerType: 'Individual', rel: data.rel || '', owners: 'Just me',
+    tenure: 20, sellerType: 'Individual', rel: data.rel || '', owners: data.owners || 'Just me',
   });
   const [c, setC] = useState({ comms: false, terms: false });
-  const fill = () => setF({ ...f, pin: '440015', price: '2500000', loan: '2000000', rel: 'Neighbour' });
+  const fill = () => setF({ ...f, pin: DEAL.pin, price: String(b.price), loan: String(b.ask), rel: 'Neighbour', owners: sc === 'coappMandatory' ? 'Jointly with spouse' : f.owners });
   const price = +f.price || 0, loan = +f.loan || 0, cap = ltvCap(price) * price;
   const ok = f.pin.length === 6 && price && loan && f.rel && c.comms && c.terms;
   const maxT = Math.min(30, 60 - ARJUN.age);
   const submit = () => {
     if (!ok) return;
     set({ ...f, ask: Math.min(loan, cap), tenure: f.tenure });
+    if (f.owners !== 'Just me') log('L-11', `Owners: ${f.owners.toLowerCase()} → co-applicant mandatory after the offer`, 'FLAG');
     log('L-02', `Age ${ARJUN.age} + ${f.tenure} yrs = ${ARJUN.age + f.tenure} ≤ 60`, 'PASS');
     log('L-03', `PIN ${f.pin} serviceable · branch ≤ 50 km`, 'PASS');
     log('L-04', `${f.ptype}, value ${lakhS(price)} within ₹5L–₹5Cr`, 'PASS');
@@ -1176,7 +1269,7 @@ function Lead3({ go }) {
         </div>
         <div className="field"><div className="lab">Who will own the home?</div>
           <Seg value={f.owners} onChange={(v) => setF({ ...f, owners: v })} options={['Just me', 'Jointly with spouse']} />
-          {f.owners !== 'Just me' && <div className="hint">Every co-owner must also be a co-applicant — we&rsquo;ll send your spouse a short link. Some states offer a stamp-duty concession for women co-owners.</div>}
+          {f.owners !== 'Just me' && <div className="hint">Every co-owner must be a co-applicant. You&rsquo;ll add them after you see your offer, by invite or with you on this phone.</div>}
         </div>
         <div className="center" style={{ marginBottom: 12 }}><DemoChip onClick={fill}>Fill Arjun&rsquo;s deal</DemoChip></div>
         <div className="consents">
@@ -1193,11 +1286,11 @@ function Lead3({ go }) {
 
 /* Indicative eligibility — conservative on purpose (declared income −10%, rate +0.50%, FOIR grid −5%) */
 function Eligibility({ go }) {
-  const { data, set } = useJ();
-  const price = +data.price || DEAL.price;
+  const { sc, data, set } = useJ();
+  const price = +data.price || dealBase(sc).price;
   const inc = +data.income || ARJUN.net, emis = +data.emis || 0;
   const self = data.emp && data.emp !== 'Salaried';
-  const [dp, setDp] = useState(price - (data.ask || DEAL.ask));
+  const [dp, setDp] = useState(price - (data.ask || dealBase(sc).ask));
   const [ten, setTen] = useState(data.tenure || 20);
   const capPct = ltvCap(price), minDp = Math.round(price * (1 - capPct));
   const ask = price - dp, m = ten * 12;
@@ -1234,23 +1327,24 @@ function Eligibility({ go }) {
         </div>
         {!fits && (
           <div className="info-note warn" style={{ marginTop: 14 }}><span className="ni"><Ic k="info" s={16} /></span>
-            <span>To fit, try a bigger down payment or a longer tenure — or add an earning co-applicant in the next step.</span></div>
+            <span>To fit, try a bigger down payment or a longer tenure. You can also add an earning co-applicant once you see your offer.</span></div>
         )}
-        <div className="o2-sec">What happens next · about 5 minutes</div>
+        <div className="o2-sec">What happens next · about 8 minutes</div>
         <div className="bens">
-          {['Verify PAN and Aadhaar (DigiLocker) and take a selfie', 'Approve a one-time read of your salary account via Account Aggregator', 'Get an in-principle sanction on screen'].map((t) => (
+          {['Verify PAN, Aadhaar and selfie', 'Approve bank data', 'See your offer', `Lock it with a small login fee (${inr(TERMS.loginFee.total)} incl. GST)`].map((t) => (
             <div className="ben" key={t}><span className="tick"><Check s={11} /></span>{t}</div>
           ))}
         </div>
         <div className="hint" style={{ marginTop: 10 }}>Keep handy: PAN, your Aadhaar-linked mobile and your salary bank&rsquo;s net-banking OTP.</div>
       </div></div>
-      <div className="cta-bar"><button className={'btn' + (fits ? '' : ' off')} onClick={() => { if (!fits) return; set({ ask, tenure: ten }); go('kyc'); }}>Verify &amp; get my sanction <Ic k="arrow" s={16} c="#fff" /></button></div>
+      <div className="cta-bar"><button className="btn" onClick={() => { set({ ask, tenure: ten }); go('kyc'); }}>Verify &amp; see my offer <Ic k="arrow" s={16} c="#fff" /></button></div>
     </div>
   );
 }
 
 /* ── kyc.jsx ── */
-/* Stage 2 — KYC + financial data. Hub launches focused sub-flows; PAN seeds the golden record. */
+/* Stage 2 — applicant KYC (PAN, Aadhaar, selfie, consents). Stage 3 — KYC decision and financial data.
+   Sub-flows take a `who` person so the co-applicant reuses them; PAN seeds the golden record. */
 
 function KycHub({ go }) {
   const { data, set } = useJ();
@@ -1260,57 +1354,127 @@ function KycHub({ go }) {
   if (open === 'pan') return <PanVerify onClose={() => setOpen(null)} onDone={(v) => done('pan', v)} />;
   if (open === 'aadhaar') return <AadhaarDL onClose={() => setOpen(null)} onDone={(v) => done('aadhaar', v)} />;
   if (open === 'face') return <Liveness onClose={() => setOpen(null)} onDone={(v) => done('face', v)} />;
-  if (open === 'fin') return <FinData onClose={() => setOpen(null)} onDone={(v) => done('fin', v)} />;
-  const n = ['pan', 'aadhaar', 'face', 'fin'].filter((k) => st[k]).length;
+  if (open === 'consents') return <ConsentsTask onClose={() => setOpen(null)} onDone={(v) => done('consents', v)} />;
+  const n = ['pan', 'aadhaar', 'face', 'consents'].filter((k) => st[k]).length;
   return (
     <div className="app">
-      <FlowHeader title="Verify & get your sanction" sub="Four quick steps · about 5 minutes" stepNo="Stage 2 / 7" pct={60} onBack={() => go('elig')} />
+      <FlowHeader title="Verify it's you" sub="Four quick steps · about 4 minutes" stepNo={`Stage 2 / ${STAGE_COUNT}`} pct={30} onBack={() => go('elig')} />
       <div className="scroll"><div className="flow-body">
-        <div className="hub-intro">You type only your PAN. Everything else comes from <b>government and bank sources</b>, with your permission for each one.</div>
+        <div className="hub-intro">You type only your PAN. Everything else comes from <b>government sources</b>, and nothing about your money is fetched until you approve it.</div>
         <HubProgress done={n} total={4} />
         <Task icon="pan" name="PAN" tag="Start here" desc="We check it with the Income Tax database." done={st.pan} onOpen={() => setOpen('pan')} />
         <Task icon="aadhaar" name="Aadhaar e-KYC" tag="DigiLocker" desc="Address and photo, straight from DigiLocker." done={st.aadhaar} locked={!st.pan} lockedText="Unlocks after PAN." onOpen={() => setOpen('aadhaar')} />
         <Task icon="face" name="Selfie check" desc="A 5-second live selfie matched to your Aadhaar photo." done={st.face} locked={!st.aadhaar} lockedText="Unlocks after Aadhaar." onOpen={() => setOpen('face')} />
-        <Task icon="chart" name="Income & credit check" tag="Account Aggregator" desc="Credit report, salary account and EPF — with separate consents." done={st.fin} locked={!st.pan} lockedText="Unlocks after PAN." onOpen={() => setOpen('fin')} />
+        <Task icon="shield" name="Consents" tag="Two toggles" desc="Credit bureau and Account Aggregator, each approved separately. Nothing is fetched yet." done={st.consents} locked={!st.face} lockedText="Unlocks after the selfie." onOpen={() => setOpen('consents')} />
         <div className="hub-secure"><Ic k="lock" s={13} /> Encrypted · stored in India · we never ask for net-banking passwords</div>
+        <div className="center" style={{ marginTop: 6 }}><DemoChip onClick={() => set({ kycFail: !data.kycFail })}>{data.kycFail ? 'Demo: KYC will FAIL (tap to undo)' : 'Demo: make the KYC decision fail'}</DemoChip></div>
       </div></div>
       <HelpFab />
-      <div className="cta-bar"><button className={'btn' + (n === 4 ? '' : ' off')} onClick={() => n === 4 && go('uw')}>{n === 4 ? 'Get my decision' : 'Complete all four to continue'}</button></div>
+      <div className="cta-bar"><button className={'btn' + (n === 4 ? '' : ' off')} onClick={() => n === 4 && go('kycDecision')}>{n === 4 ? 'Submit KYC' : 'Complete all four to submit'}</button></div>
     </div>
   );
 }
 
+/* Bureau + AA consents on separate toggles. Nothing is pulled here; fetches happen in stage 3.
+   Reused for a co-applicant (who, pre) — AA only when their income counts. */
+function ConsentsTask({ onClose, onDone, who = ARJUN, pre = '', aa = true }) {
+  const { log } = useJ();
+  const [c, setC] = useState({ bureau: false, aa: false });
+  const ok = c.bureau && (!aa || c.aa);
+  const own = who === ARJUN;
+  return (
+    <div className="sub">
+      <SubHead title="Consents" sub={own ? 'Two separate permissions' : `${who.first}'s permissions`} tag="DPDP 2023" onClose={onClose} />
+      <div className="scroll"><div className="sub-body">
+        <div className="sub-lede"><div className="sl-ic"><Ic k="shield" s={24} c="#fff" /></div><h2>{own ? 'Your permission, item by item' : `${who.first}, your permission`}</h2>
+          <p>Each consent is saved separately with time, device and purpose. Nothing is fetched yet — we use these {own ? 'after your KYC is approved' : 'when we check your details'}.</p></div>
+        <div className="consents" style={{ background: '#fff', border: '1.5px solid var(--border)', borderRadius: 14, padding: '2px 12px' }}>
+          <Consent on={c.bureau} onToggle={() => setC({ ...c, bureau: !c.bureau })}><b>Credit bureau report</b> — a hard enquiry with CIBIL (Experian / CRIF as backup) for this home loan.</Consent>
+          {aa && <Consent on={c.aa} onToggle={() => setC({ ...c, aa: !c.aa })}><b>Bank data via Account Aggregator</b> — 12 months of deposit-account data, one-time fetch, for underwriting. Consent expires in 30 days.</Consent>}
+        </div>
+        <div className="center"><DemoChip onClick={() => setC({ bureau: true, aa: true })}>{aa ? 'Tick both' : 'Tick it'}</DemoChip></div>
+      </div></div>
+      <div className="sub-cta"><button className={'btn teal' + (ok ? '' : ' off')} onClick={() => {
+        if (!ok) return;
+        log(pre + 'C-01', `${who.first}: bureau consent captured · no pull yet`, 'PASS');
+        if (aa) log(pre + 'C-02', `${who.first}: AA consent captured · no fetch yet`, 'PASS');
+        onDone(aa ? 'Bureau ✓ · Account Aggregator ✓ · nothing fetched yet' : 'Bureau ✓');
+      }}>Save consents</button></div>
+    </div>
+  );
+}
+
+/* Stage 3 — KYC decision on hard rules only */
+const KD_CHIPS = ['K-01', 'K-02', 'K-03', 'K-04', 'K-05', 'K-06', 'K-08', 'SANCTIONS', 'PEP', 'B-01', 'B-03', 'B-05', 'KO-FRAUD', 'DEDUPE'];
+function KycDecision({ go }) {
+  const { sc, data, set, log } = useJ();
+  const [out, setOut] = useState(null);
+  if (!out) return <Engine eyebrow="UJJIVAN KYC DECISION · HARD RULES" title="Checking your KYC" chips={KD_CHIPS} unit="hard rules" total={3600}
+    stages={[
+      { t: 'Identity', d: 'PAN valid, Aadhaar matches PAN, live selfie' },
+      { t: 'Screening', d: 'Sanctions, PEP, wilful defaulter lists' },
+      { t: 'Bureau hard rules', d: 'Using the consent you just gave · no scoring yet' },
+      { t: 'Fraud score', d: 'Device, velocity and identity signals' },
+    ]}
+    onDone={() => {
+      const o = data.kycFail ? 'FAIL' : sc === 'faceGrey' ? 'MANUAL' : 'PASS';
+      log('KD-01', 'PAN valid & operative', 'PASS'); log('KD-02', 'Aadhaar matches PAN name & DOB', 'PASS');
+      log('KD-03', sc === 'faceGrey' ? 'Liveness passed after assisted retry (89)' : 'Liveness & face match passed', sc === 'faceGrey' ? 'MANUAL' : 'PASS');
+      log('KD-04', 'Sanctions / PEP / wilful defaulter: no hit', 'PASS');
+      log('B-01', `Bureau hit, PAN match · CIBIL ${ARJUN.cibil}`, 'PASS');
+      log('B-03', o === 'FAIL' ? 'Current overdue on a credit card (demo)' : 'No current overdue', o === 'FAIL' ? 'FAIL' : 'PASS');
+      log('B-05', 'No derogatory', 'PASS'); log('KD-05', 'Fraud score below threshold', 'PASS');
+      log('KYC-DECISION', o === 'PASS' ? 'All hard rules passed' : o === 'MANUAL' ? 'Grey-zone face match → ops review in parallel' : 'Hard rule failed → application closed', o);
+      if (o === 'FAIL') log('LOGIN-FEE', 'KYC fail → no fee is ever asked', 'INFO');
+      set({ kycOutcome: o }); setOut(o);
+    }} />;
+  if (out === 'FAIL') return (
+    <div className="sub"><div className="sub-done">
+      <div className="ring-ok" style={{ background: 'var(--muted)' }}><Ic k="info" s={34} c="#fff" /></div>
+      <h2>We can&rsquo;t take this forward online</h2>
+      <p>Thanks for your time, {ARJUN.first}. Based on our checks we&rsquo;re unable to offer a home loan on this application right now. <b>You haven&rsquo;t been charged anything</b>, and no fee will be asked.</p>
+      <div className="sd-chip"><Ic k="mail" s={14} /> The reasons are in your email, as the rules require</div>
+      <div style={{ height: 22 }} />
+      <button className="btn teal" onClick={() => go('web')}>Back to home</button>
+      <button className="btn ghost" style={{ marginTop: 10 }}>Talk to us at a branch</button>
+    </div></div>
+  );
+  return <SubDone warn={out === 'MANUAL'} title={out === 'MANUAL' ? 'You can keep going' : 'KYC approved'}
+    line={out === 'MANUAL' ? "We'll check a couple of things; you can keep going. Nothing you do next is lost." : 'PAN, Aadhaar and your selfie all check out. Next, your income.'}
+    chip={out === 'MANUAL' ? 'Ops review running in parallel' : 'Hard rules passed'} cta="Continue to bank data" onDone={() => go('fin')} />;
+}
+
 /* PAN → anchor of the golden record */
-function PanVerify({ onClose, onDone }) {
+function PanVerify({ onClose, onDone, who = ARJUN, pre = '' }) {
   const { log } = useJ();
   const [view, setView] = useState('enter');
   const [pan, setPan] = useState('');
   if (view === 'fetch') return (
     <div className="sub"><Fetching title="Verifying your PAN" sub="Income Tax · Protean (NSDL)"
       lines={[['PAN status', 'VALID'], ['Name on PAN', 'match 100'], ['Date of birth', 'EXACT'], ['Aadhaar seeding', 'Y'], ['CKYC search by PAN', 'FOUND']]}
-      onDone={() => { log('K-01', 'PAN ABCPM1234K valid', 'PASS'); log('K-02', 'PAN operative · Aadhaar-seeded', 'PASS'); log('§3', 'Golden record anchored on PAN name + DOB', 'INFO'); log('CKYC', 'Record 300012345678901 found (updated 2021)', 'INFO'); setView('res'); }} /></div>
+      onDone={() => { log(pre + 'K-01', `PAN ${who.pan} valid`, 'PASS'); log(pre + 'K-02', 'PAN operative · Aadhaar-seeded', 'PASS'); if (!pre) { log('§3', 'Golden record anchored on PAN name + DOB', 'INFO'); log('CKYC', 'Record 300012345678901 found (updated 2021)', 'INFO'); } setView('res'); }} /></div>
   );
   if (view === 'res') return (
     <div className="sub">
       <SubHead title="PAN verified" sub="This is now your identity anchor" tag="PROTEAN" onClose={onClose} />
       <div className="scroll"><div className="sub-body">
-        <div className="sub-lede"><div className="sl-ic ok"><Check s={24} /></div><h2>Hi {ARJUN.first}, that&rsquo;s you.</h2>
+        <div className="sub-lede"><div className="sl-ic ok"><Check s={24} /></div><h2>Hi {who.first}, that&rsquo;s you.</h2>
           <p>Every document from here on is matched against these details, so nobody else can apply in your name.</p></div>
-        <KV rows={[['Name', ARJUN.name], ['PAN', ARJUN.pan, 1], ['Date of birth', '17 Mar 1994'], ['Aadhaar linked', 'Yes'], ['CKYC record', 'Found · will be updated after disbursal']]} />
+        <KV rows={[['Name', who.name], ['PAN', who.pan, 1], ['Date of birth', who.dobText], ['Aadhaar linked', 'Yes'], ['CKYC record', 'Found · will be updated after disbursal']]} />
       </div></div>
-      <div className="sub-cta"><button className="btn teal" onClick={() => onDone('ABCPM1234K · name & DOB matched')}>Continue</button></div>
+      <div className="sub-cta"><button className="btn teal" onClick={() => onDone(`${who.pan} · name & DOB matched`)}>Continue</button></div>
     </div>
   );
   const ok = /^[A-Z]{5}\d{4}[A-Z]$/.test(pan);
   return (
     <div className="sub">
-      <SubHead title="Verify PAN" sub="The only thing you type" tag="STEP 1" onClose={onClose} />
+      <SubHead title="Verify PAN" sub={who === ARJUN ? 'The only thing you type' : `${who.first}'s PAN`} tag="STEP 1" onClose={onClose} />
       <div className="scroll"><div className="sub-body">
-        <div className="sub-lede"><div className="sl-ic"><Ic k="pan" s={24} c="#fff" /></div><h2>Enter your PAN</h2><p>We check status, name and date of birth with the Income Tax database.</p></div>
+        <div className="sub-lede"><div className="sl-ic"><Ic k="pan" s={24} c="#fff" /></div><h2>{who === ARJUN ? 'Enter your PAN' : `${who.first}, enter your PAN`}</h2><p>We check status, name and date of birth with the Income Tax database.</p></div>
         <div className="field"><div className="lab">PAN</div>
           <div className="ctrl"><input className="mono" style={{ letterSpacing: '.14em', textTransform: 'uppercase' }} placeholder="ABCDE1234F" maxLength={10}
             value={pan} onChange={(e) => setPan(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />{ok && <span className="verified-pill">Format OK</span>}</div></div>
-        <div className="center"><DemoChip onClick={() => setPan(ARJUN.pan)}>Use Arjun&rsquo;s PAN</DemoChip></div>
+        <div className="center"><DemoChip onClick={() => setPan(who.pan)}>Use {who.first}&rsquo;s PAN</DemoChip></div>
         <div className="sub-points">
           <div className="sub-point ok"><span className="sp-ic"><Check s={11} /></span><span>By continuing, you consent to PAN verification and a CKYC search for this application.</span></div>
         </div>
@@ -1321,7 +1485,7 @@ function PanVerify({ onClose, onDone }) {
 }
 
 /* Aadhaar OKYC via DigiLocker */
-function AadhaarDL({ onClose, onDone }) {
+function AadhaarDL({ onClose, onDone, who = ARJUN, pre = '' }) {
   const { log } = useJ();
   const [view, setView] = useState('intro');
   const [aad, setAad] = useState(''); const [otp, setOtp] = useState('');
@@ -1329,7 +1493,7 @@ function AadhaarDL({ onClose, onDone }) {
   if (view === 'fetch') return (
     <div className="sub"><Fetching slate title="Fetching from DigiLocker" sub="Government-issued Aadhaar e-KYC"
       lines={['Signing in to DigiLocker', 'Authorising Aadhaar e-KYC', 'Downloading signed Aadhaar XML', ['Validating digital signature', 'VALID']]}
-      onDone={() => { log('K-03', 'PAN–Aadhaar name score 100', 'PASS'); log('K-04', 'DOB 17-03-1994 exact', 'PASS'); log('K-09', 'Address PIN 440015 + locality match CKYC', 'PASS'); log('§3', 'Record enriched (address, photo) and locked', 'INFO'); setView('res'); }} /></div>
+      onDone={() => { log(pre + 'K-03', 'PAN–Aadhaar name score 100', 'PASS'); log(pre + 'K-04', `DOB ${who.dobText} exact`, 'PASS'); log(pre + 'K-09', 'Address PIN 440015 + locality match CKYC', 'PASS'); if (!pre) log('§3', 'Record enriched (address, photo) and locked', 'INFO'); setView('res'); }} /></div>
   );
   if (view === 'res') return (
     <div className="sub">
@@ -1337,14 +1501,14 @@ function AadhaarDL({ onClose, onDone }) {
       <div className="scroll"><div className="sub-body">
         <div className="sub-lede" style={{ marginBottom: 14 }}><div className="sl-ic ok"><Check s={24} /></div><h2>Matched with your PAN</h2><p>No uploads, no typing. Only a reference to your Aadhaar is stored — never the full number.</p></div>
         <div className="ekyc-card">
-          <div className="ekyc-head"><div className="ek-pic">AM</div><div><div className="ek-nm">{ARJUN.name}</div><div className="ek-src"><Ic k="shield" s={12} /> Verified · DigiLocker e-KYC</div></div></div>
+          <div className="ekyc-head"><div className="ek-pic">{who.initials}</div><div><div className="ek-nm">{who.name}</div><div className="ek-src"><Ic k="shield" s={12} /> Verified · DigiLocker e-KYC</div></div></div>
           <div className="kv-card" style={{ border: 0, margin: 0 }}>
-            {[['Date of birth', '17 Mar 1994'], ['Gender', 'Male'], ['Aadhaar', 'XXXX XXXX 4821'], ['Address', ARJUN.address], ['Match with PAN', <span className="ok">Name 100 · DOB exact</span>]].map(([k, v]) =>
+            {[['Date of birth', who.dobText], ['Gender', who.gender], ['Aadhaar', 'XXXX XXXX ' + who.aadhaarLast4], ['Address', who.address], ['Match with PAN', <span className="ok">Name 100 · DOB exact</span>]].map(([k, v]) =>
               <div className="r" key={k}><span className="k">{k}</span><span className="v">{v}</span></div>)}
           </div>
         </div>
       </div></div>
-      <div className="sub-cta"><button className="btn teal" onClick={() => onDone('Aadhaar ••4821 · address & photo verified')}>Confirm &amp; continue</button></div>
+      <div className="sub-cta"><button className="btn teal" onClick={() => onDone(`Aadhaar ••${who.aadhaarLast4} · address & photo verified`)}>Confirm &amp; continue</button></div>
     </div>
   );
   const back = view === 'intro' ? undefined : () => setView(order[order.indexOf(view) - 1]);
@@ -1367,16 +1531,16 @@ function AadhaarDL({ onClose, onDone }) {
           <div className="field"><div className="lab">Aadhaar number</div>
             <div className="ctrl"><input className="mono" placeholder="XXXX XXXX XXXX" value={aad}
               onChange={(e) => setAad(e.target.value.replace(/\D/g, '').slice(0, 12).replace(/(\d{4})(?=\d)/g, '$1 '))} /></div></div>
-          <div className="center"><DemoChip onClick={() => setAad('5284 7190 4821')}>Use Arjun&rsquo;s Aadhaar</DemoChip></div>
+          <div className="center"><DemoChip onClick={() => setAad(who.aadhaarFull)}>Use {who.first}&rsquo;s Aadhaar</DemoChip></div>
         </Fragment>}
         {view === 'otp' && <Fragment>
-          <div className="otp-sent">DigiLocker sent a 6-digit OTP to your Aadhaar-linked mobile<br /><b>{ARJUN.mobileMasked}</b></div>
+          <div className="otp-sent">DigiLocker sent a 6-digit OTP to {who === ARJUN ? 'your' : `${who.first}'s`} Aadhaar-linked mobile<br /><b>{who.mobileMasked}</b></div>
           <OtpRow value={otp} onChange={setOtp} /><ResendLine />
         </Fragment>}
         {view === 'consent' && <Fragment>
           <div className="consent-panel">
             <div className="cp-head slate"><div className="cp-logo"><Ic k="aadhaar" s={17} c="#fff" /></div><div><div className="cp-ht">Ujjivan Small Finance Bank</div><div className="cp-hs">requests access via DigiLocker</div></div></div>
-            {[['Document', 'Aadhaar e-KYC (XML)'], ['Shares', 'Name, DOB, gender, address & photo'], ['Purpose', 'KYC for home loan'], ['Access', 'One-time only']].map(([k, v]) =>
+            {[['Document', 'Aadhaar e-KYC (XML)'], ['Shares', 'Name, DOB, gender, address & photo'], ['Purpose', who === ARJUN ? 'KYC for home loan' : 'KYC as co-applicant on a home loan'], ['Access', 'One-time only']].map(([k, v]) =>
               <div className="cp-row" key={k}><span className="cp-k">{k}</span><span className="cp-v">{v}</span></div>)}
           </div>
           <div className="foot-note">Consent logged with time, device and purpose (DPDP Act 2023).</div>
@@ -1390,29 +1554,31 @@ function AadhaarDL({ onClose, onDone }) {
 }
 
 /* Selfie with passive liveness + face match (K-05/K-06), with grey-zone assisted recovery */
-function Liveness({ onClose, onDone }) {
+function Liveness({ onClose, onDone, who = ARJUN, pre = '' }) {
   const { sc, log } = useJ();
+  const co = who !== ARJUN;
   const [view, setView] = useState('intro');
   const [attempt, setAttempt] = useState(1);
-  const grey = sc === 'faceGrey' && attempt === 1;
+  const grey = !co && sc === 'faceGrey' && attempt === 1;
   if (view === 'scan') return <div className="sub"><SubHead title="Face verification" sub={attempt > 1 ? 'Second attempt · daylight' : 'Follow the prompts'} tag="LIVENESS" onBack={() => setView('intro')} /><LiveScan onEnd={() => setView('match')} /></div>;
   if (view === 'match') return (
     <div className="sub"><Fetching slate title="Matching your face" sub="Against your Aadhaar photo" hold={500}
-      lines={[['Passive liveness', '0.97'], ['Extracting face features', ''], ['Match with Aadhaar photo', grey ? '68' : attempt > 1 ? '89' : '91']]}
+      lines={[['Passive liveness', '0.97'], ['Extracting face features', ''], ['Match with Aadhaar photo', grey ? '68' : attempt > 1 ? '89' : '91'], ...(co ? [[`Not ${ARJUN.first}'s face`, 'DIFFERENT']] : [])]}
       onDone={() => {
-        log('K-05', 'Passive liveness 0.97 ≥ 0.9', 'PASS');
+        log(pre + 'K-05', 'Passive liveness 0.97 ≥ 0.9', 'PASS');
+        if (co) log(pre + 'K-07', `Selfie checked against the applicant's face · similarity 0.12 → different person`, 'PASS');
         if (grey) { log('K-06', 'Face match 68 — grey zone 65–79', 'REFER'); log('§13', 'Assisted-support ticket auto-opened (failed step)', 'INFO'); setView('grey'); }
-        else { log('K-06', `Face match ${attempt > 1 ? 89 : 91} ≥ 80`, 'PASS'); setView('ok'); }
+        else { log(pre + 'K-06', `Face match ${attempt > 1 ? 89 : 91} ≥ 80`, 'PASS'); setView('ok'); }
       }} /></div>
   );
-  if (view === 'ok') return <SubDone title="It's really you" line={`Live selfie matched your Aadhaar photo (score ${attempt > 1 ? 89 : 91}).`} chip="Liveness passed" cta="Continue" onDone={() => onDone(`Live selfie · match ${attempt > 1 ? 89 : 91}${attempt > 1 ? ' (after assisted retry)' : ''}`)} />;
+  if (view === 'ok') return <SubDone title="It's really you" line={`Live selfie matched ${co ? who.first + "'s" : 'your'} Aadhaar photo (score ${attempt > 1 ? 89 : 91}).`} chip="Liveness passed" cta="Continue" onDone={() => onDone(`Live selfie · match ${attempt > 1 ? 89 : 91}${attempt > 1 ? ' (after assisted retry)' : ''}`)} />;
   if (view === 'grey') return <GreyZone onRetry={() => { setAttempt(2); setView('intro'); }} onClose={onClose} />;
   return (
     <div className="sub">
       <SubHead title="Face verification" sub="Quick liveness check" tag="LIVENESS" onClose={onClose} />
       <div className="scroll"><div className="sub-body">
-        <div className="sub-lede"><div className="sl-ic"><Ic k="face" s={24} c="#fff" /></div><h2>{attempt > 1 ? "Let's try once more" : 'A quick live selfie'}</h2>
-          <p>{attempt > 1 ? 'Face a window or a bright light. Our executive is on the line if you need them.' : 'This confirms a real person — not a photo — is applying, and matches you to your Aadhaar.'}</p></div>
+        <div className="sub-lede"><div className="sl-ic"><Ic k="face" s={24} c="#fff" /></div><h2>{attempt > 1 ? "Let's try once more" : co ? `${who.first}, a quick live selfie` : 'A quick live selfie'}</h2>
+          <p>{attempt > 1 ? 'Face a window or a bright light. Our executive is on the line if you need them.' : co ? `Matched to ${who.first}'s Aadhaar photo, and checked that it isn't ${ARJUN.first}.` : 'This confirms a real person — not a photo — is applying, and matches you to your Aadhaar.'}</p></div>
         <div className="sub-points">
           <div className="sub-point"><span className="sp-ic"><Ic k="sun" s={12} /></span><span>Find a <b>well-lit</b> spot, facing the light.</span></div>
           <div className="sub-point"><span className="sp-ic"><Ic k="face" s={12} /></span><span>Remove caps and sunglasses.</span></div>
@@ -1488,50 +1654,43 @@ const AA_BANKS = [
   { id: 'sbi', nm: 'State Bank of India', sub: 'Savings', c: '#22409A', ab: 'S' },
   { id: 'ujj', nm: 'Ujjivan SFB', sub: 'Savings', c: '#219D83', ab: 'U' },
 ];
-function FinData({ onClose, onDone }) {
-  const { sc, log } = useJ();
-  const [view, setView] = useState('consent');
-  const [cons, setCons] = useState({ bureau: false, aa: false, epfo: false });
+/* Stage 3 — financial data, straight after a KYC pass: AA (or statement upload) → EPFO → salary slips → lanes */
+function FinScreen({ go }) {
+  const { sc, data, set, log } = useJ();
+  const [view, setView] = useState('bank');
   const [bank, setBank] = useState('hdfc'); const [otp, setOtp] = useState(''); const [acct, setAcct] = useState(true);
   const [file, setFile] = useState(false);
-  const all = cons.bureau && cons.aa && cons.epfo;
+  const [epfo, setEpfo] = useState(false); const [slips, setSlips] = useState([]);
   if (view === 'tamper') return (
     <div className="sub"><Fetching title="Checking your statement" sub="HDFC_Statement_Oct25-Sep26.pdf · 12 months"
       lines={[['PDF metadata & producer', 'BANK-ISSUED'], ['Fonts & layout consistency', 'OK'], ['Recomputed running balances', '0 breaks'], ['Salary credits found', '12 / 12']]}
-      onDone={() => { log('F-01', 'AA unavailable → 12-month PDF; tamper score below threshold', 'PASS'); setView('lanes'); }} /></div>
+      onDone={() => { log('F-01', 'AA unavailable → 12-month PDF; tamper score below threshold', 'PASS'); setView('epfo'); }} /></div>
   );
   if (view === 'lanes') return <Lanes onDone={() => setView('res')} />;
   if (view === 'res') return (
     <div className="sub">
-      <SubHead title="Income & credit verified" sub="From the sources you approved" tag="SUMMARY" onClose={onClose} />
+      <SubHead title="Income & credit verified" sub="From the sources you approved" tag={`STAGE 3 / ${STAGE_COUNT}`} onBack={() => setView('epfo')} />
       <div className="scroll"><div className="sub-body">
-        <div className="sub-lede" style={{ marginBottom: 12 }}><div className="sl-ic ok"><Check s={24} /></div><h2>All verified</h2><p>Your declared income matched your bank data — so the estimate you saw holds.</p></div>
+        <div className="sub-lede" style={{ marginBottom: 12 }}><div className="sl-ic ok"><Check s={24} /></div><h2>All verified</h2><p>Your declared income matched your bank data. Next, our engine works out your offer.</p></div>
         <KV title="What we found" rows={[
           ['Take-home (median, 6 mths)', '₹65,000 · 6/6 credits'], ['Employer', 'Technova Solutions · EPF 12/12'],
-          ['Credit score', 'CIBIL 762'], ['Current EMIs', '₹6,500 (personal loan, 14 left)'], ['Token to seller', '₹1,00,000 IMPS · 12 Sep'],
+          ['Salary slips', `${SALARY_SLIPS.length} months · match bank credits`],
+          ['Credit score', `CIBIL ${ARJUN.cibil}`], ['Current EMIs', '₹6,500 (personal loan, 14 left)'], ['Token to seller', '₹1,00,000 IMPS · 12 Sep'],
           ['Salary account', `${ARJUN.bank} ${ARJUN.acct} · name 100`]]} />
       </div></div>
-      <div className="sub-cta"><button className="btn teal" onClick={() => onDone('CIBIL 762 · salary ₹65,000 verified · EPF active')}>Continue</button></div>
+      <div className="sub-cta"><button className="btn teal" onClick={() => { set({ fin: FIN_DONE }); go('uw'); }}>See my offer</button></div>
     </div>
   );
-  const order = ['consent', 'bank', 'otp', 'disc', 'aaok'];
+  const order = ['bank', 'otp', 'disc', 'aaok', 'epfo'];
   const idx = Math.max(0, order.indexOf(view));
+  const back = view === 'bank' ? () => go('kycDecision') : () => setView(view === 'upload' ? 'down' : view === 'down' ? 'bank' : order[idx - 1]);
   return (
     <div className="sub">
-      <SubHead title="Income & credit check" sub="Account Aggregator · read-only" tag="RBI · NBFC-AA" step={idx} total={view === 'down' || view === 'upload' ? 0 : 5}
-        onClose={view === 'consent' ? onClose : undefined} onBack={view === 'consent' ? undefined : () => setView(view === 'upload' ? 'down' : view === 'down' ? 'bank' : order[idx - 1])} />
+      <SubHead title="Your income" sub="Account Aggregator · EPFO · salary slips" tag={`STAGE 3 / ${STAGE_COUNT}`} step={idx} total={view === 'down' || view === 'upload' ? 0 : 5} onBack={back} />
       <div className="scroll"><div className="sub-body">
-        {view === 'consent' && <Fragment>
-          <div className="sub-lede"><div className="sl-ic"><Ic k="shield" s={24} c="#fff" /></div><h2>Your permission, item by item</h2><p>Each consent is separate and saved with time and purpose. You can withdraw the bank-data consent anytime.</p></div>
-          <div className="consents" style={{ background: '#fff', border: '1.5px solid var(--border)', borderRadius: 14, padding: '2px 12px' }}>
-            <Consent on={cons.bureau} onToggle={() => setCons({ ...cons, bureau: !cons.bureau })}><b>Credit bureau report</b> — a hard enquiry with CIBIL (Experian / CRIF as backup) for this home loan.</Consent>
-            <Consent on={cons.aa} onToggle={() => setCons({ ...cons, aa: !cons.aa })}><b>Bank statements via Account Aggregator</b> — 12 months of deposit-account data, one-time fetch, for loan underwriting. Consent expires in 30 days.</Consent>
-            <Consent on={cons.epfo} onToggle={() => setCons({ ...cons, epfo: !cons.epfo })}><b>EPFO / UAN</b> — employer and last six PF contributions.</Consent>
-          </div>
-          <div className="center"><DemoChip onClick={() => setCons({ bureau: true, aa: true, epfo: true })}>Tick all three</DemoChip></div>
-        </Fragment>}
         {view === 'bank' && <Fragment>
-          <div className="sub-lede"><div className="sl-ic"><Ic k="bank" s={24} c="#fff" /></div><h2>Where does your salary come in?</h2><p>Pick that bank. We&rsquo;ll never ask for your net-banking password.</p></div>
+          {data.kycOutcome === 'MANUAL' && <div className="info-note" style={{ marginBottom: 12 }}><span className="ni"><Ic k="clock" s={16} /></span><span>We&rsquo;re checking a couple of KYC things in the background. Carry on.</span></div>}
+          <div className="sub-lede"><div className="sl-ic"><Ic k="bank" s={24} c="#fff" /></div><h2>Where does your salary come in?</h2><p>You already approved Account Aggregator. Pick the bank — we&rsquo;ll never ask for your net-banking password.</p></div>
           <div className="choice">{AA_BANKS.map((b) => (
             <div key={b.id} className={'choice-card' + (bank === b.id ? ' sel' : '')} onClick={() => setBank(b.id)}>
               <div className="bank-mark" style={{ background: b.c }}>{b.ab}</div>
@@ -1570,18 +1729,37 @@ function FinData({ onClose, onDone }) {
           </div>
           <div className="foot-note">Revoke anytime from your AA app — we&rsquo;ll stop and delete the fetched data as the consent requires.</div>
         </Fragment>}
+        {view === 'epfo' && <Fragment>
+          <div className="sub-lede"><div className="sl-ic"><Ic k="building" s={24} c="#fff" /></div><h2>Your employer and salary slips</h2><p>EPFO confirms where you work. Slips confirm the salary break-up behind your bank credits.</p></div>
+          <div className="consents" style={{ background: '#fff', border: '1.5px solid var(--border)', borderRadius: 14, padding: '2px 12px', marginBottom: 12 }}>
+            <Consent on={epfo} onToggle={() => setEpfo(!epfo)}><b>EPFO / UAN</b> — employer and last six PF contributions, one-time.</Consent>
+          </div>
+          {SALARY_SLIPS.map((m) => {
+            const on = slips.includes(m);
+            return (
+              <div key={m} className={'doc-row' + (on ? ' done' : '')}>
+                <div className="di"><Ic k={on ? 'check' : 'doc'} s={18} /></div>
+                <div className="dn"><b>Salary slip · {m}</b><span>{on ? 'Uploaded · OCR read' : 'PDF or photo'}</span></div>
+                {!on && <button className="mini-btn" onClick={() => setSlips([...slips, m])}>Upload</button>}
+              </div>);
+          })}
+          <div className="center"><DemoChip onClick={() => { setEpfo(true); setSlips(SALARY_SLIPS); }}>Tick EPFO and add 3 slips</DemoChip></div>
+        </Fragment>}
       </div></div>
-      {view === 'consent' && <div className="sub-cta"><button className={'btn teal' + (all ? '' : ' off')} onClick={() => all && setView('bank')}>Continue</button></div>}
       {view === 'bank' && <div className="sub-cta"><button className="btn teal" onClick={() => setView(sc === 'aaDown' && bank === 'hdfc' ? 'down' : 'otp')}>Continue with {AA_BANKS.find((b) => b.id === bank).nm}</button></div>}
       {view === 'upload' && <div className="sub-cta"><button className={'btn teal' + (file ? '' : ' off')} onClick={() => file && setView('tamper')}>Upload &amp; verify</button></div>}
       {view === 'otp' && <div className="sub-cta"><button className={'btn teal' + (otp.length === 6 ? '' : ' off')} onClick={() => otp.length === 6 && setView('disc')}>Verify</button></div>}
       {view === 'disc' && <div className="sub-cta"><button className={'btn teal' + (acct ? '' : ' off')} onClick={() => acct && setView('aaok')}>Continue</button></div>}
-      {view === 'aaok' && <div className="sub-cta"><button className="btn teal" onClick={() => setView('lanes')}><Ic k="shield" s={16} c="#fff" /> Approve &amp; share</button></div>}
+      {view === 'aaok' && <div className="sub-cta"><button className="btn teal" onClick={() => { log('F-00', 'AA fetch approved · 12 months', 'PASS'); setView('epfo'); }}><Ic k="shield" s={16} c="#fff" /> Approve &amp; share</button></div>}
+      {view === 'epfo' && <div className="sub-cta"><button className={'btn teal' + (epfo && slips.length === SALARY_SLIPS.length ? '' : ' off')} onClick={() => {
+        if (!(epfo && slips.length === SALARY_SLIPS.length)) return;
+        log('F-13', `Salary slips ${SALARY_SLIPS.length}/${SALARY_SLIPS.length} · net matches bank credits`, 'PASS'); setView('lanes');
+      }}>Build my financial profile</button></div>}
     </div>
   );
 }
 
-/* Stage 2 parallel orchestration — 4 lanes, 1 gate */
+/* Stage 3 parallel orchestration — 4 lanes, 1 gate */
 function Lanes({ onDone }) {
   const { log } = useJ();
   const L = [
@@ -1698,7 +1876,7 @@ function InPrinciple({ go }) {
 }
 
 /* ── property.jsx ── */
-/* Stage 4 — property valuation, legal and seller due diligence (buyer's view) */
+/* Stage 6 — property valuation, legal and seller due diligence (buyer's view) */
 
 function PropHub({ go }) {
   const { sc, data, set, log } = useJ();
@@ -1713,9 +1891,9 @@ function PropHub({ go }) {
   const n = [p.docs, p.seller, p.valuer, legal].filter(Boolean).length;
   return (
     <div className="app">
-      <FlowHeader title="Property & seller checks" sub="Five checks run in parallel · 2–5 working days" stepNo="Stage 4 / 7" pct={70} onBack={() => go('ips')} />
+      <FlowHeader title="Property & seller checks" sub="Five checks run in parallel · 2–5 working days" stepNo={`Stage 6 / ${STAGE_COUNT}`} pct={70} onBack={() => go('ips')} />
       <div className="scroll"><div className="flow-body">
-        <div className="hub-intro">Your sanction for <b>{lakh(Math.min(data.ask || DEAL.ask, 0.9 * DEAL.price))}</b> is ready. Now we make sure the house is worth it, the title is clean and the money reaches the right person.</div>
+        <div className="hub-intro">Your sanction for <b>{lakh(dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data)).sanctioned)}</b> is ready. Now we make sure the house is worth it, the title is clean and the money reaches the right person.</div>
         <HubProgress done={n} total={4} />
         <Task icon="doc" name="Property papers" tag="You" desc="Agreement to sell, seller’s deed, tax receipt — photos are fine." done={p.docs} onOpen={() => setOpen('docs')} />
         <Task icon="users" name="Seller verification" tag="Seller" tagOr desc={`Invite ${DEAL.seller.split(' ')[0]} to verify ownership and bank details.`} done={p.seller} wait={p.sellerWait} onOpen={() => setOpen('seller')} />
@@ -1913,17 +2091,17 @@ function ValuerVisit({ onClose, onDone }) {
 }
 
 function PropEngine({ go }) {
-  const { sc, log } = useJ();
-  const d = dealFor(sc);
+  const { sc, data, log } = useJ();
+  const d = dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data));
   return <Engine eyebrow="PROPERTY DECISION · P-RULES" title="Clearing your property" total={4800}
     chips={['P-01', 'P-02', 'P-03', 'P-04', 'P-05', 'P-06', 'P-07', 'P-08', 'P-09', 'P-10', 'P-11', 'P-12', 'P-13', 'P-14', 'P-15', 'P-16']} unit="property rules"
     stages={[{ t: 'Valuation vs price', d: 'Valuation, circle rate, residual life, deviations' }, { t: 'Title chain', d: '30-year look-back · no GPA-only transfers' },
       { t: 'Seller = owner', d: 'KYC vs deed, mutation, tax receipt · all co-owners' }, { t: 'Encumbrance & litigation', d: 'EC, CERSAI, eCourts' }, { t: 'Neighbour-sale checks', d: 'Related party, token trail, geo-tag' }]}
     onDone={() => {
-      const pct = Math.round(d.valuation / DEAL.price * 100);
+      const pct = Math.round(d.valuation / d.price * 100);
       log('P-01', `Valuation ${lakhS(d.valuation)} = ${pct}% of price${pct < 90 ? ' → LTV on valuation, counter-offer' : ''}`, pct < 90 ? 'SOFT' : 'PASS');
       log('P-02', `${pct}% ≤ 120% — no under-declaration signal`, 'PASS');
-      log('P-03', 'Price ₹25L ≥ guideline ₹23.4L', 'PASS');
+      log('P-03', `Price ${lakhS(d.price)} ≥ guideline ${lakhS(d.guideline)}`, 'PASS');
       log('P-04', 'Residual life 42 yrs ≥ tenure + 5', 'PASS');
       log('P-05', 'Construction deviation 0%', 'PASS');
       log('P-07', 'Registered chain 1998 → 2011 → seller', 'PASS');
@@ -1933,31 +2111,31 @@ function PropEngine({ go }) {
       log('P-12', 'No family link (surname, father, address, transfers)', 'PASS');
       log('P-13', 'Token IMPS to SURESH K JAIN · name 91', 'PASS');
       log('P-15', 'Seller resident — no s.195 TDS; price < ₹50L so no s.194-IA', 'PASS');
-      log('S4', 'Property cleared straight-through', 'PASS');
+      log('S6', 'Property cleared straight-through', 'PASS');
       go('cleared');
     }} />;
 }
 
 function Cleared({ go }) {
   const { sc, data, set, log } = useJ();
-  const d = dealFor(sc, data.ask || DEAL.ask, data.tenure || DEAL.tenureYrs);
+  const d = dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data));
   const low = sc === 'valLow';
   return (
     <div className="app">
-      <FlowHeader title={low ? 'Property cleared — revised amount' : 'Your property is cleared'} sub="Legal, technical and seller checks complete" stepNo="Stage 4 / 7" pct={78} onBack={() => go('prop')} />
+      <FlowHeader title={low ? 'Property cleared — revised amount' : 'Your property is cleared'} sub="Legal, technical and seller checks complete" stepNo={`Stage 6 / ${STAGE_COUNT}`} pct={78} onBack={() => go('prop')} />
       <div className="scroll"><div className="flow-body">
         {low ? (
           <Fragment>
             <div className="sub-lede"><div className="sl-ic warn"><Ic k="scale" s={24} c="#fff" /></div><h2>The valuer put the house at {lakh(d.valuation)}</h2>
-              <p>That&rsquo;s {Math.round(d.valuation / DEAL.price * 100)}% of your agreed price. RBI lets us fund up to 90% of the <b>lower</b> of price and valuation, so your loan comes down slightly.</p></div>
-            <KV rows={[['Agreed price', inr(DEAL.price)], ['Valuation', inr(d.valuation)], ['Loan (90% of valuation)', <b style={{ color: 'var(--od)' }}>{inr(d.sanctioned)}</b>], ['Your own contribution', inr(d.own)], ['New EMI', inr(d.emi)]]} />
+              <p>That&rsquo;s {Math.round(d.valuation / d.price * 100)}% of your agreed price. RBI lets us fund up to 90% of the <b>lower</b> of price and valuation, so your loan comes down slightly.</p></div>
+            <KV rows={[['Agreed price', inr(d.price)], ['Valuation', inr(d.valuation)], ['Loan (90% of valuation)', <b style={{ color: 'var(--od)' }}>{inr(d.sanctioned)}</b>], ['Your own contribution', inr(d.own)], ['New EMI', inr(d.emi)]]} />
             <div className="info-note"><span className="ni"><Ic k="info" s={16} /></span><span>You could also renegotiate the price with the seller — if the agreement changes, we&rsquo;ll recompute instantly.</span></div>
           </Fragment>
         ) : (
           <Fragment>
             <div className="sub-lede"><div className="sl-ic ok"><Check s={24} /></div><h2>Everything checks out</h2><p>The house, its papers and the seller are verified. Your loan stays at <b>{inr(d.sanctioned)}</b>.</p></div>
             <div className="bens">
-              {[`Valued at ${lakh(d.valuation)} — ${Math.round(d.valuation / DEAL.price * 100)}% of your price (we use the lower, ₹25 lakh)`, 'Above the government guideline value of ₹23.4 lakh',
+              {[`Valued at ${lakh(d.valuation)} — ${Math.round(d.valuation / d.price * 100)}% of your price (we use the lower, ${lakh(d.value)})`, `Above the government guideline value of ${lakh(d.guideline)}`,
                 '18-year-old RCC house with 42 years of life left · built as per plan', 'Clean title: 1998 allotment → 2011 gift deed → seller', 'No loan, charge or court case on the property',
                 `Seller matches the deed (96) and the bank account is his`, `Your ₹1 lakh token reached the seller’s account`, `Valuer was ${DEAL.geoFromApplicant} m from your home — fits a neighbour sale`]
                 .map((t) => <div className="ben" key={t}><span className="tick"><Check s={11} /></span>{t}</div>)}
@@ -1975,11 +2153,11 @@ function Cleared({ go }) {
 }
 
 /* ── close.jsx ── */
-/* Stages 5–7 — KFS & final offer, e-sign + e-NACH, pre-disbursement checks, registration day, disbursal */
+/* Stages 7–9 — KFS & final offer, e-sign + e-NACH, pre-disbursement checks, registration day, disbursal */
 
 function FinalOffer({ go }) {
   const { sc, data, log } = useJ();
-  const d = dealFor(sc, data.ask || DEAL.ask, data.tenure || DEAL.tenureYrs);
+  const d = dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data));
   const [read, setRead] = useState(false); const [ack, setAck] = useState(false);
   const [otpOpen, setOtpOpen] = useState(false); const [otp, setOtp] = useState('');
   const [lang, setLang] = useState('EN');
@@ -2042,7 +2220,7 @@ function FinalOffer({ go }) {
 
 function SignHub({ go }) {
   const { sc, data, set } = useJ();
-  const d = dealFor(sc, data.ask || DEAL.ask, data.tenure || DEAL.tenureYrs);
+  const d = dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data));
   const [open, setOpen] = useState(null);
   const st = data.sign || {};
   const save = (k, v) => { set({ sign: { ...st, [k]: v } }); setOpen(null); };
@@ -2051,7 +2229,7 @@ function SignHub({ go }) {
   const n = (st.esign ? 1 : 0) + (st.enach ? 1 : 0);
   return (
     <div className="app">
-      <FlowHeader title="Sign & set up auto-pay" sub="One sitting · about 3 minutes" stepNo="Stage 6 / 7" pct={88} onBack={() => go('final')} />
+      <FlowHeader title="Sign & set up auto-pay" sub="One sitting · about 3 minutes" stepNo={`Stage 8 / ${STAGE_COUNT}`} pct={88} onBack={() => go('final')} />
       <div className="scroll"><div className="flow-body">
         <div className="hub-intro">Your loan documents are signed digitally with Aadhaar. The <b>sale deed</b> itself is signed in person at the sub-registrar — the law requires that.</div>
         <HubProgress done={n} total={2} />
@@ -2161,13 +2339,13 @@ function DCheck({ go }) {
         ['D-11', 'Sub-registrar slot fixed · draft deed vetted'], ['D-12', 'Draft deed parties, schedule, price match'], ['D-13', 'Processing fee + GST collected'],
         ['D-14', 'Insurance opted out'], ['D-15', 'Amount ≤ sanction ≤ LTV cap'], ['D-16', 'RTGS to payee'], ['D-17', 'Loan account & schedule created'], ['D-18', 'KFS ack, consents, screening ≤ 24 h']]
         .forEach(([a, b]) => log(a, b, a === 'D-10' && sc === 'sellerLoan' ? 'FLAG' : 'PASS'));
-      log('S7', 'DISBURSEMENT_READY', 'PASS'); go('reg');
+      log('S9', 'DISBURSEMENT_READY', 'PASS'); go('reg');
     }} />;
 }
 
 function Registration({ go }) {
   const { sc, data, log } = useJ();
-  const d = dealFor(sc, data.ask || DEAL.ask, data.tenure || DEAL.tenureYrs);
+  const d = dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data));
   const R = TERMS.registration;
   const [live, setLive] = useState(false); const [t, setT] = useState(0);
   const steps = [['Sale deed registered', 'You and the seller sign before the sub-registrar'], ['Originals handed over', '2026 sale deed · 2011 gift deed · 1998 allotment — against acknowledgement'],
@@ -2179,7 +2357,7 @@ function Registration({ go }) {
   }, [live, t]);
   return (
     <div className="app">
-      <FlowHeader title="You're disbursement-ready" sub="All 18 checks passed" stepNo="Stage 7 / 7" pct={96} />
+      <FlowHeader title="You're disbursement-ready" sub="All 18 checks passed" stepNo={`Stage 9 / ${STAGE_COUNT}`} pct={96} />
       <div className="scroll"><div className="flow-body">
         {!live ? <Fragment>
           <div className="sub-lede"><div className="sl-ic ok"><Check s={24} /></div><h2>See you at the sub-registrar</h2>
@@ -2205,7 +2383,7 @@ function Registration({ go }) {
 
 function Done({ restart }) {
   const { sc, data } = useJ();
-  const d = dealFor(sc, data.ask || DEAL.ask, data.tenure || DEAL.tenureYrs);
+  const d = dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data));
   return (
     <div className="app">
       <div className="scroll"><div className="done-wrap" style={{ justifyContent: 'flex-start', paddingTop: 30 }}>
@@ -2237,14 +2415,25 @@ const URLS = {
 const urlFor = (s) => URLS[s] || `home-loans/application/${DEAL.appId}`;
 
 /* Data a stage needs when the console jumps straight to it */
-const KYC_DONE = { pan: 'ABCPM1234K · name match 100', aadhaar: 'DigiLocker e-KYC · address verified', face: 'Live · match 92', fin: 'CIBIL 762 · salary ₹65,000 verified' };
+const KYC_DONE = { pan: 'ABCPM1234K · name match 100', aadhaar: 'DigiLocker e-KYC · address verified', face: 'Live · match 92', consents: 'Bureau ✓ · Account Aggregator ✓' };
 const PROP_DONE = { docs: '7 documents · OCR classified', seller: 'Identity, ownership & payee verified', valuer: 'Visit done · report submitted' };
-function defaultsFor(stage) {
-  const d = {};
-  if (stage >= 2) Object.assign(d, { ask: DEAL.ask, tenure: DEAL.tenureYrs, lead: true });
+/* Co-applicants already on file when the console jumps past stage 4 */
+const SC_COAPPS = {};
+function defaultsFor(stage, sc = 'happy') {
+  const b = dealBase(sc), d = {};
+  if (stage >= 2) Object.assign(d, { lead: true, emp: 'Salaried', price: b.price, ask: b.ask, tenure: DEAL.tenureYrs, owners: sc === 'coappMandatory' ? 'Jointly with spouse' : 'Just me' });
   if (stage >= 3) d.kyc = KYC_DONE;
-  if (stage >= 5) d.prop = PROP_DONE;
-  if (stage >= 7) d.sign = { esign: '8 documents signed', enach: 'e-NACH accepted' };
+  if (stage >= 4) Object.assign(d, { kycOutcome: sc === 'faceGrey' ? 'MANUAL' : 'PASS', fin: FIN_DONE });
+  if (stage >= 5) {
+    const coapps = SC_COAPPS[sc] || [];
+    const elig = offerFor(sc, coIncomeOf({ coapps }), DEAL.tenureYrs).elig;
+    Object.assign(d, { offerShown: true, coapps, ask: Math.min(b.ask, elig), nudge: { t1: true, t2: sc === 'coappSkip', skipped: sc === 'coappSkip' } });
+  }
+  if (stage >= 6) Object.assign(d, { feePaid: true, locked: { amount: d.ask, tenure: DEAL.tenureYrs } });
+  if (stage >= 7) d.prop = PROP_DONE;
+  if (stage >= 9) d.sign = { esign: '8 documents signed', enach: 'e-NACH accepted' };
+  // valLow from the final offer on means the counter-offer was already accepted
+  if (sc === 'valLow' && stage >= 7) d.ask = dealFor('valLow').sanctioned;
   return d;
 }
 
@@ -2256,7 +2445,7 @@ const START_SC = SCENARIOS.some((x) => x.id === HASH[1]) ? HASH[1] : 'happy';
 function App() {
   const [screen, setScreen] = useState(START);
   const [sc, setSc] = useState(START_SC);
-  const [data, setData] = useState(() => ({ ...defaultsFor(SCREEN_STAGE[START]), ...(START_SC === 'valLow' && SCREEN_STAGE[START] >= 5 ? { ask: dealFor('valLow').sanctioned } : {}) }));
+  const [data, setData] = useState(() => defaultsFor(SCREEN_STAGE[START], START_SC));
   const [logs, setLogs] = useState([]);
   const [key, setKey] = useState(0);
   const logRef = useRef(null);
@@ -2267,8 +2456,7 @@ function App() {
   const reset = (nextSc = sc) => { setSc(nextSc); setData({}); setLogs([]); setScreen('web'); setKey((k) => k + 1); };
   const jump = (st) => {
     const stage = STAGES.find((x) => x.n === st);
-    // valLow at stage 5+ means the counter-offer was already accepted
-    setData({ ...defaultsFor(st), ...(sc === 'valLow' && st >= 5 ? { ask: dealFor(sc).sanctioned } : {}) });
+    setData(defaultsFor(st, sc));
     setLogs([{ id: 'JUMP', text: `Jumped to stage ${st} with defaults`, outcome: 'INFO' }]);
     setScreen(stage.start); setKey((k) => k + 1);
   };
@@ -2279,7 +2467,8 @@ function App() {
   const S = {
     web: <Landing go={go} />, lead1: <Lead1 go={go} />, lead2: <Lead2 go={go} />, lead3: <Lead3 go={go} />,
     eligLoad: <BrandLoader msg="Calculating your eligibility" sub="Using only what you told us — no credit check yet" ms={2300} onDone={() => go('elig')} />,
-    elig: <Eligibility go={go} />, kyc: <KycHub go={go} />, uw: <Underwrite go={go} />, ips: <InPrinciple go={go} />,
+    elig: <Eligibility go={go} />, kyc: <KycHub go={go} />, kycDecision: <KycDecision go={go} />, fin: <FinScreen go={go} />,
+    uw: <Underwrite go={go} />, ips: <InPrinciple go={go} />,
     prop: <PropHub go={go} />, propEngine: <PropEngine go={go} />, cleared: <Cleared go={go} />,
     final: <FinalOffer go={go} />, sign: <SignHub go={go} />, dcheck: <DCheck go={go} />, reg: <Registration go={go} />,
     done: <Done restart={() => reset()} />,

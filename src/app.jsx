@@ -6,14 +6,25 @@ const URLS = {
 const urlFor = (s) => URLS[s] || `home-loans/application/${DEAL.appId}`;
 
 /* Data a stage needs when the console jumps straight to it */
-const KYC_DONE = { pan: 'ABCPM1234K · name match 100', aadhaar: 'DigiLocker e-KYC · address verified', face: 'Live · match 92', fin: 'CIBIL 762 · salary ₹65,000 verified' };
+const KYC_DONE = { pan: 'ABCPM1234K · name match 100', aadhaar: 'DigiLocker e-KYC · address verified', face: 'Live · match 92', consents: 'Bureau ✓ · Account Aggregator ✓' };
 const PROP_DONE = { docs: '7 documents · OCR classified', seller: 'Identity, ownership & payee verified', valuer: 'Visit done · report submitted' };
-function defaultsFor(stage) {
-  const d = {};
-  if (stage >= 2) Object.assign(d, { ask: DEAL.ask, tenure: DEAL.tenureYrs, lead: true });
+/* Co-applicants already on file when the console jumps past stage 4 */
+const SC_COAPPS = {};
+function defaultsFor(stage, sc = 'happy') {
+  const b = dealBase(sc), d = {};
+  if (stage >= 2) Object.assign(d, { lead: true, emp: 'Salaried', price: b.price, ask: b.ask, tenure: DEAL.tenureYrs, owners: sc === 'coappMandatory' ? 'Jointly with spouse' : 'Just me' });
   if (stage >= 3) d.kyc = KYC_DONE;
-  if (stage >= 5) d.prop = PROP_DONE;
-  if (stage >= 7) d.sign = { esign: '8 documents signed', enach: 'e-NACH accepted' };
+  if (stage >= 4) Object.assign(d, { kycOutcome: sc === 'faceGrey' ? 'MANUAL' : 'PASS', fin: FIN_DONE });
+  if (stage >= 5) {
+    const coapps = SC_COAPPS[sc] || [];
+    const elig = offerFor(sc, coIncomeOf({ coapps }), DEAL.tenureYrs).elig;
+    Object.assign(d, { offerShown: true, coapps, ask: Math.min(b.ask, elig), nudge: { t1: true, t2: sc === 'coappSkip', skipped: sc === 'coappSkip' } });
+  }
+  if (stage >= 6) Object.assign(d, { feePaid: true, locked: { amount: d.ask, tenure: DEAL.tenureYrs } });
+  if (stage >= 7) d.prop = PROP_DONE;
+  if (stage >= 9) d.sign = { esign: '8 documents signed', enach: 'e-NACH accepted' };
+  // valLow from the final offer on means the counter-offer was already accepted
+  if (sc === 'valLow' && stage >= 7) d.ask = dealFor('valLow').sanctioned;
   return d;
 }
 
@@ -25,7 +36,7 @@ const START_SC = SCENARIOS.some((x) => x.id === HASH[1]) ? HASH[1] : 'happy';
 function App() {
   const [screen, setScreen] = useState(START);
   const [sc, setSc] = useState(START_SC);
-  const [data, setData] = useState(() => ({ ...defaultsFor(SCREEN_STAGE[START]), ...(START_SC === 'valLow' && SCREEN_STAGE[START] >= 5 ? { ask: dealFor('valLow').sanctioned } : {}) }));
+  const [data, setData] = useState(() => defaultsFor(SCREEN_STAGE[START], START_SC));
   const [logs, setLogs] = useState([]);
   const [key, setKey] = useState(0);
   const logRef = useRef(null);
@@ -36,8 +47,7 @@ function App() {
   const reset = (nextSc = sc) => { setSc(nextSc); setData({}); setLogs([]); setScreen('web'); setKey((k) => k + 1); };
   const jump = (st) => {
     const stage = STAGES.find((x) => x.n === st);
-    // valLow at stage 5+ means the counter-offer was already accepted
-    setData({ ...defaultsFor(st), ...(sc === 'valLow' && st >= 5 ? { ask: dealFor(sc).sanctioned } : {}) });
+    setData(defaultsFor(st, sc));
     setLogs([{ id: 'JUMP', text: `Jumped to stage ${st} with defaults`, outcome: 'INFO' }]);
     setScreen(stage.start); setKey((k) => k + 1);
   };
@@ -48,7 +58,8 @@ function App() {
   const S = {
     web: <Landing go={go} />, lead1: <Lead1 go={go} />, lead2: <Lead2 go={go} />, lead3: <Lead3 go={go} />,
     eligLoad: <BrandLoader msg="Calculating your eligibility" sub="Using only what you told us — no credit check yet" ms={2300} onDone={() => go('elig')} />,
-    elig: <Eligibility go={go} />, kyc: <KycHub go={go} />, uw: <Underwrite go={go} />, ips: <InPrinciple go={go} />,
+    elig: <Eligibility go={go} />, kyc: <KycHub go={go} />, kycDecision: <KycDecision go={go} />, fin: <FinScreen go={go} />,
+    uw: <Underwrite go={go} />, ips: <InPrinciple go={go} />,
     prop: <PropHub go={go} />, propEngine: <PropEngine go={go} />, cleared: <Cleared go={go} />,
     final: <FinalOffer go={go} />, sign: <SignHub go={go} />, dcheck: <DCheck go={go} />, reg: <Registration go={go} />,
     done: <Done restart={() => reset()} />,

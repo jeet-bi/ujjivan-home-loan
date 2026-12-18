@@ -12,6 +12,7 @@ const ARJUN = {
   bank: 'HDFC Bank', acct: 'XXXXXX4417', ifsc: 'HDFC0001234',
   altBank: 'ICICI Bank', altAcct: 'XXXXXX9150',
   uan: '1009XXXXXX21', cibil: 762,
+  dobText: '17 Mar 1994', gender: 'Male', initials: 'AM', aadhaarFull: '5284 7190 4821',
 };
 
 const DEAL = {
@@ -30,7 +31,76 @@ const TERMS = {
   registration: { office: 'Sub-Registrar Office, Nagpur (Urban-2)', date: 'Mon, 19 Oct 2026', time: '11:30 AM', exec: 'Priya Kulkarni', execPh: '+91 90110 4XXXX' },
   valuer: { name: 'R. Deshmukh & Associates', id: 'EMP-V-221' },
   utr: 'SBINR52026101900048213', loanAc: 'UJHL0004821', vault: 'VLT-NGP-0482-17',
+  loginFee: { base: 5000, gst: 900, total: 5900, payLinkHrs: 24 }, // illustrative; one fee covers all co-applicants
+  offerValidDays: 45, ipsValidTill: '21 Nov 2026',
 };
+
+/* Scenario overrides for the deal (bigger flat, income-limited) */
+const SC_DEAL = {};
+const dealBase = (sc) => ({ ...DEAL, ...(SC_DEAL[sc] || {}) });
+
+/* Co-applicant demo: Arjun's wife */
+const COAPP_DEMO = {
+  name: 'Kavya Arjun Mehta', first: 'Kavya', rel: 'Spouse', occ: 'Salaried', age: 29,
+  net: 38000, cibil: 781, mobile: '98765 11220', mobileMasked: '+91 98765 ••220', pan: 'BKCPM5678L',
+  dobText: '04 Aug 1997', gender: 'Female', initials: 'KM', aadhaarFull: '6193 2047 7732', aadhaarLast4: '7732',
+  employer: 'Orange City Diagnostics Pvt Ltd', address: 'House 14, Gali No 3, Shanti Nagar, Nagpur 440015',
+};
+const MAX_COAPPS = 2;
+const SALARY_SLIPS = ['Jul 2026', 'Aug 2026', 'Sep 2026'];
+const FIN_DONE = 'CIBIL 762 · salary ₹65,000 verified · EPF active · 3 slips';
+
+/* Applicant persona → co-applicant policy. need: who is mandatory beyond co-owners. */
+const PERSONAS = {
+  salaried: { label: 'Salaried', ageLimit: 60, need: null, offered: ['Spouse', 'Parent', 'Adult child', 'Sibling'] },
+  prime: { label: 'Salaried · Prime', ageLimit: 60, need: null, offered: ['Spouse', 'Parent', 'Adult child', 'Sibling'] },
+  seProf: { label: 'Self-employed professional', ageLimit: 65, need: null, offered: ['Spouse', 'Parent', 'Adult child', 'Sibling'] },
+  seBiz: { label: 'Self-employed business', ageLimit: 65, need: null, offered: ['Spouse', 'Parent', 'Adult child', 'Sibling'], note: 'Business partner not offered as a co-applicant (open policy question).' },
+  cashSalary: { label: 'Cash salary', ageLimit: 60, need: null, offered: ['Earning household member'], nudgeAlways: true },
+  informal: { label: 'Informal income', ageLimit: 60, need: 'spouseOrEarner', offered: ['Spouse', 'Adult earning household member', 'One more family member'] },
+  nri: { label: 'NRI', ageLimit: 60, need: 'resident', offered: ['Spouse', 'Parent'] },
+};
+const EMP_PERSONA = { 'Salaried': 'salaried', 'Self-employed professional': 'seProf', 'Self-employed business': 'seBiz' };
+const personaOf = (data) => PERSONAS[EMP_PERSONA[data.emp] || 'salaried'];
+
+/* Occupation → financial (income can count) or not, and the data lane we run for them */
+const OCCUPATIONS = [
+  { v: 'Salaried', fin: true, lane: 'AA + EPFO' }, { v: 'Cash salary', fin: true, lane: 'AA + employer letter' },
+  { v: 'Professional', fin: true, lane: 'GST + ITR' }, { v: 'Business owner', fin: true, lane: 'GST + ITR' },
+  { v: 'Informal', fin: true, lane: 'AA + field visit' }, { v: 'Working abroad', fin: true, lane: 'NRE/NRO via AA' },
+  { v: 'Pensioner', fin: true, lane: 'AA pension credits' }, { v: 'Homemaker', fin: false },
+  { v: 'Student', fin: false }, { v: 'Retired, no pension', fin: false },
+];
+const occOf = (v) => OCCUPATIONS.find((o) => o.v === v) || OCCUPATIONS[0];
+
+/* Non-financial co-applicant: bureau hard rules only */
+const COAPP_NFB = [
+  ['COAPP-NFB-01', 'PAN valid & operative'], ['COAPP-NFB-02', 'PAN–Aadhaar name & DOB match'],
+  ['COAPP-NFB-03', 'Liveness & face match ≥ 80'], ['COAPP-NFB-04', "Face is not the applicant's"],
+  ['COAPP-NFB-05', 'Sanctions / PEP / wilful defaulter: no hit'], ['COAPP-NFB-06', 'No current overdue'],
+  ['COAPP-NFB-07', 'No write-off or settlement in 36 months'], ['COAPP-NFB-08', 'No 90+ DPD in 24 months'],
+  ['COAPP-NFB-09', 'Fraud score below threshold'],
+];
+
+/* Mandatory co-applicant: returns a one-line reason, or null */
+const activeCoapps = (data) => (data.coapps || []).filter((c) => c.status !== 'failed');
+function mandatoryReason(data) {
+  const p = personaOf(data);
+  if (data.owners && data.owners !== 'Just me') return "You'll own the home jointly, and every co-owner must be a co-applicant.";
+  if (p.need === 'spouseOrEarner') return data.married !== false ? 'Informal-income loans need your spouse as a co-applicant.' : 'Informal-income loans need an adult earning household member as a co-applicant.';
+  if (p.need === 'resident') return 'NRI loans need one co-applicant who lives in India.';
+  return null;
+}
+/* Age at maturity: applicant, or a younger earning co-applicant, must be within the persona limit */
+const tenureOk = (data, yrs) => {
+  const lim = personaOf(data).ageLimit;
+  return ARJUN.age + yrs <= lim || activeCoapps(data).some((c) => c.financial && c.age && c.age + yrs <= lim);
+};
+const maxTenureAlone = (data) => Math.min(30, personaOf(data).ageLimit - ARJUN.age);
+const TENURE_OPTIONS = [15, 20, 25, 30];
+
+/* Co-applicant income that counts: verified, financial, not excluded */
+const coIncomeOf = (data) => (data.coapps || []).filter((c) => c.status === 'done' && c.financial && c.countIncome).reduce((s, c) => s + (c.net || 0), 0);
 
 const SELLER_LENDER = { name: 'SBI Home Loans', foreclosure: 640000, acct: 'SBI loan a/c XXXX7731' };
 
@@ -45,19 +115,24 @@ const SCENARIOS = [
 ];
 
 const STAGES = [
-  { n: 1, name: 'Lead & eligibility', start: 'web', human: '' },
-  { n: 2, name: 'KYC & financial data', start: 'kyc', human: '' },
-  { n: 3, name: 'In-principle sanction', start: 'uw', human: '' },
-  { n: 4, name: 'Property & seller checks', start: 'prop', human: 'Valuer visit' },
-  { n: 5, name: 'Final offer & KFS', start: 'final', human: '' },
-  { n: 6, name: 'e-Sign & auto-pay', start: 'sign', human: '' },
-  { n: 7, name: 'Disbursement', start: 'dcheck', human: 'Registration day' },
+  { n: 1, name: 'Lead', start: 'web', human: '' },
+  { n: 2, name: 'Applicant KYC', start: 'kyc', human: '' },
+  { n: 3, name: 'KYC decision & financial data', start: 'kycDecision', human: '' },
+  { n: 4, name: 'Early BRE, offer & co-applicant', start: 'uw', human: '' },
+  { n: 5, name: 'Lock offer, login fee & letter', start: 'lock', human: '' },
+  { n: 6, name: 'Property & legal', start: 'prop', human: 'Valuer visit' },
+  { n: 7, name: 'Final offer & KFS', start: 'final', human: '' },
+  { n: 8, name: 'e-Sign & mandate', start: 'sign', human: '' },
+  { n: 9, name: 'Disbursement', start: 'dcheck', human: 'Registration day' },
 ];
+const STAGE_COUNT = STAGES.length;
 
 const SCREEN_STAGE = {
   web: 1, lead1: 1, lead2: 1, lead3: 1, eligLoad: 1, elig: 1,
-  kyc: 2, uw: 3, ips: 3, prop: 4, propEngine: 4, cleared: 4,
-  final: 5, sign: 6, dcheck: 7, reg: 7, done: 7,
+  kyc: 2, kycDecision: 3, fin: 3,
+  uw: 4, offer: 4, coapp: 4, coappKyc: 4, rerun: 4,
+  lock: 5, ips: 5, prop: 6, propEngine: 6, cleared: 6,
+  final: 7, sign: 8, dcheck: 9, reg: 9, done: 9,
 };
 
 /* ── maths ── */
@@ -75,10 +150,26 @@ const aprFor = (p, emi, m, fees) => {
   return (lo + hi) / 2;
 };
 
+/* Offer from the early BRE: the smaller of what income repays (FOIR) and what the house allows (LTV on price) */
+function offerFor(sc, coInc = 0, tenureYrs = DEAL.tenureYrs) {
+  const b = dealBase(sc), m = tenureYrs * 12, epl = emiPerLakh(TERMS.cardRate, m);
+  const inc = ARJUN.net + coInc, foirPct = foirCap(inc);
+  const foirLoan = Math.max(0, inc * foirPct / 100 - ARJUN.existingEmi) / epl * 1e5;
+  const ltvLoan = ltvCap(b.price) * b.price;
+  const elig = Math.floor(Math.min(foirLoan, ltvLoan) / 10000) * 10000;
+  return { elig, foirLoan, ltvLoan, limit: foirLoan < ltvLoan ? 'FOIR' : 'LTV', foirPct, inc, epl, price: b.price };
+}
+/* Nudge estimate: their income × FOIR limit ÷ EMI per lakh, capped by the house */
+function coappEstimate(o, earn) {
+  const uplift = earn * o.foirPct / 100 / o.epl * 1e5;
+  return Math.floor(Math.min(o.foirLoan + uplift, o.ltvLoan) / 10000) * 10000;
+}
+
 /* Final numbers for the selected scenario */
-function dealFor(sc, ask = DEAL.ask, tenureYrs = DEAL.tenureYrs) {
-  const valuation = sc === 'valLow' ? 2200000 : DEAL.valuation;
-  const value = Math.min(DEAL.price, valuation);
+function dealFor(sc, ask = DEAL.ask, tenureYrs = DEAL.tenureYrs, coInc = 0) {
+  const b = dealBase(sc);
+  const valuation = sc === 'valLow' ? 2200000 : b.valuation;
+  const value = Math.min(b.price, valuation);
   const sanctioned = Math.min(ask, ltvCap(value) * value);
   const m = tenureYrs * 12;
   const emi = emiFor(sanctioned, TERMS.cardRate, m);
@@ -89,8 +180,8 @@ function dealFor(sc, ask = DEAL.ask, tenureYrs = DEAL.tenureYrs) {
     : [{ to: DEAL.seller, ac: `${DEAL.sellerBank} ${DEAL.sellerAcct}`, amt: sanctioned, note: 'Sale consideration' }];
   return {
     valuation, value, sanctioned, m, emi, fees, apr: aprFor(sanctioned, Math.round(emi), m, fees),
-    own: DEAL.price - sanctioned, ltv: sanctioned / DEAL.price * 100,
-    foir: (emi + ARJUN.existingEmi) / ARJUN.net * 100, foirLater: emi / ARJUN.net * 100,
+    own: b.price - sanctioned, ltv: sanctioned / b.price * 100, price: b.price, guideline: b.guideline,
+    foir: (emi + ARJUN.existingEmi) / (ARJUN.net + coInc) * 100, foirLater: emi / (ARJUN.net + coInc) * 100,
     mandateMax: Math.ceil(emi * 1.5 / 100) * 100, split,
   };
 }
