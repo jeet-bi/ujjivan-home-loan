@@ -36,7 +36,10 @@ const TERMS = {
 };
 
 /* Scenario overrides for the deal (bigger flat, income-limited) */
-const SC_DEAL = {};
+const SC_DEAL = {
+  coappUplift: { price: 4500000, ask: 3600000, valuation: 4620000, guideline: 4200000 },
+  coappSkip: { price: 4500000, ask: 3600000, valuation: 4620000, guideline: 4200000 },
+};
 const dealBase = (sc) => ({ ...DEAL, ...(SC_DEAL[sc] || {}) });
 
 /* Co-applicant demo: Arjun's wife */
@@ -112,6 +115,9 @@ const SCENARIOS = [
   { id: 'valLow', label: 'Valuation 88% of price → counter-offer (P-01)', desc: 'Valuer reports ₹22.0L. LTV re-computed on valuation, sanction becomes ₹19.8L and own contribution rises; Arjun accepts in-app.' },
   { id: 'sellerLoan', label: "Seller's house is mortgaged → split payout (P-10 / D-10)", desc: "Seller declares an SBI home loan. Foreclosure letter collected; disbursement pays the seller's lender first, balance to the seller." },
   { id: 'sellerQR', label: 'Seller misses link → valuer QR on site', desc: 'Seller link sits idle past 48 h. Valuer shows a geo-fenced QR at the visit; seller completes KYC on his own phone and originals are sighted.' },
+  { id: 'coappUplift', label: 'Bigger flat, income-limited → co-applicant raises the offer', desc: 'Price ₹45L, ask ₹36L. Arjun alone is capped by FOIR at about ₹33L. Arjun adds Kavya on the same phone ("Do it with me"); the re-run lifts the offer to about ₹36L.' },
+  { id: 'coappMandatory', label: 'Joint owner → co-applicant mandatory', desc: 'Lead says "Jointly with spouse", so the co-applicant step opens with no skip. Kavya gets an invite link; Arjun locks and pays while Kavya is pending, and the offer updates when Kavya finishes.' },
+  { id: 'coappSkip', label: 'Customer skips the co-applicant', desc: 'Price ₹45L, income-limited. Arjun tries to raise the amount → touch 1 → No → touch 2 → Skip → locks the lower offer and pays.' },
 ];
 
 const STAGES = [

@@ -9,7 +9,10 @@ const urlFor = (s) => URLS[s] || `home-loans/application/${DEAL.appId}`;
 const KYC_DONE = { pan: 'ABCPM1234K · name match 100', aadhaar: 'DigiLocker e-KYC · address verified', face: 'Live · match 92', consents: 'Bureau ✓ · Account Aggregator ✓' };
 const PROP_DONE = { docs: '7 documents · OCR classified', seller: 'Identity, ownership & payee verified', valuer: 'Visit done · report submitted' };
 /* Co-applicants already on file when the console jumps past stage 4 */
-const SC_COAPPS = {};
+const SC_COAPPS = {
+  coappUplift: [{ ...COAPP_DEMO, id: 'c1', financial: true, countIncome: true, coOwner: false, mode: 'withMe', status: 'done' }],
+  coappMandatory: [{ ...COAPP_DEMO, id: 'c1', financial: true, countIncome: true, coOwner: true, mode: 'invite', status: 'invited' }],
+};
 function defaultsFor(stage, sc = 'happy') {
   const b = dealBase(sc), d = {};
   if (stage >= 2) Object.assign(d, { lead: true, emp: 'Salaried', price: b.price, ask: b.ask, tenure: DEAL.tenureYrs, owners: sc === 'coappMandatory' ? 'Jointly with spouse' : 'Just me' });
