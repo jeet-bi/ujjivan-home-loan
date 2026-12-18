@@ -1,4 +1,4 @@
-/* Stage 4 — early BRE (four layers) → offer preview. In-principle sanction letter. */
+/* Stage 4 — early BRE (four layers) → offer preview. Stage 5 — lock + login fee → in-principle letter. */
 
 const RULE_CHIPS = ['K-01', 'K-04', 'B-03', 'B-05', 'KO-FRAUD', 'KO-PAN', 'BUREAU', 'REPAY', 'APPETITE', 'BANKING', 'FOIR', 'RESIDUAL', 'LTV', 'EMPLOY', 'EMPLOYER', 'RESIDENCE', 'FOIR-LOAN', 'LTV-LOAN', 'CAP', 'DEV-01', 'DEV-02', 'FRAUD-SC', 'TRIANG'];
 
@@ -26,21 +26,113 @@ function Underwrite({ go }) {
     }} />;
 }
 
+/* Stage 5 — lock the offer and pay the login fee. No offer, no fee; KYC fail or decline never pays. */
+const PAY_METHODS = [
+  { v: 'UPI', d: 'Any UPI app · instant', ic: 'phone' },
+  { v: 'Card', d: 'Debit or credit card', ic: 'wallet' },
+  { v: 'Net banking', d: 'All major banks', ic: 'bank' },
+];
+function Lock({ go }) {
+  const { sc, data, set, log } = useJ();
+  const fee = TERMS.loginFee;
+  const offerExists = !!data.offerShown && data.kycOutcome !== 'FAIL';
+  const [ten, setTen] = useState(data.tenure || DEAL.tenureYrs);
+  const o = offerFor(sc, coIncomeOf(data), ten);
+  const [amt, setAmt] = useState(Math.min(data.ask || o.elig, o.elig));
+  const [ack, setAck] = useState(false);
+  const [pay, setPay] = useState('UPI');
+  const [view, setView] = useState(data.feePaid ? 'paid' : 'form');
+  useEffect(() => {
+    if (data.feePaid) return;
+    if (!offerExists) log('FEE-RULE', 'No offer yet → no fee asked', 'INFO');
+    else log('FEE-RULE', data.kycOutcome === 'MANUAL' ? 'KYC review cleared · offer exists → fee allowed' : 'Offer exists · KYC passed · not a decline → fee allowed', 'PASS');
+  }, []);
+  useEffect(() => { if (amt > o.elig) setAmt(o.elig); }, [o.elig]);
+  const emi = emiFor(amt, TERMS.cardRate, ten * 12);
+  const tenures = [...new Set([...TENURE_OPTIONS, ten])].filter((y) => tenureOk(data, y) || y === ten).sort((a, b) => a - b);
+
+  if (!offerExists) return (
+    <div className="app">
+      <FlowHeader title="Lock your offer" stepNo={`Stage 5 / ${STAGE_COUNT}`} pct={54} onBack={() => go('kyc')} />
+      <div className="scroll"><div className="flow-body">
+        <div className="info-note"><span className="ni"><Ic k="info" s={16} /></span><span>There&rsquo;s no offer to lock yet, so there&rsquo;s nothing to pay. Finish your KYC and bank data first.</span></div>
+      </div></div>
+      <div className="cta-bar"><button className="btn" onClick={() => go('kyc')}>Go to KYC</button></div>
+    </div>
+  );
+  if (view === 'paying') return (
+    <div className="sub"><Fetching title={`Paying ${inr(fee.total)}`} sub={`${pay} · secure payment page`}
+      lines={[[`Opening ${pay}`, ''], ['Payment authorised', inr(fee.total)], ['Receipt issued', 'RCPT-0482-01'], ['Offer reserved', `${TERMS.offerValidDays} days`]]}
+      onDone={() => {
+        set({ feePaid: true, locked: { amount: amt, tenure: ten }, ask: amt, tenure: ten });
+        log('LOGIN-FEE', `PAID ${inr(fee.total)} (${inr(fee.base)} + GST ${inr(fee.gst)}) via ${pay} · covers all co-applicants`, 'PASS');
+        log('LOCK', `${lakhS(amt)} · ${ten} yrs · reserved ${TERMS.offerValidDays} days`, 'PASS');
+        go('ips');
+      }} /></div>
+  );
+  if (view === 'paid') return (
+    <div className="app">
+      <FlowHeader title="Offer locked" sub="Login fee paid" stepNo={`Stage 5 / ${STAGE_COUNT}`} pct={58} onBack={() => go('ips')} />
+      <div className="scroll"><div className="flow-body">
+        <div className="sub-lede"><div className="sl-ic ok"><Check s={24} /></div><h2>You&rsquo;re all set</h2><p>Your offer is reserved for {TERMS.offerValidDays} days. No second fee, even if your RM adds a co-applicant later.</p></div>
+        <KV title="Receipt" rows={[['Locked amount', inr(data.locked ? data.locked.amount : amt)], ['Tenure', `${data.locked ? data.locked.tenure : ten} years`], ['Login fee', inr(fee.base)], ['GST', inr(fee.gst)], ['Paid', inr(fee.total)], ['Receipt', 'RCPT-0482-01', 1]]} />
+      </div></div>
+      <div className="cta-bar"><button className="btn" onClick={() => go('ips')}>View my in-principle letter <Ic k="arrow" s={16} c="#fff" /></button></div>
+    </div>
+  );
+  return (
+    <div className="app">
+      <FlowHeader title="Lock your offer" sub={`Reserved for ${TERMS.offerValidDays} days once paid`} stepNo={`Stage 5 / ${STAGE_COUNT}`} pct={54} onBack={() => go('offer')} />
+      <div className="scroll"><div className="flow-body">
+        <div className="slider-card" style={{ marginTop: 0 }}>
+          <div className="sh"><span>Amount</span><b>{inr(amt)}</b></div>
+          <input className="range" type="range" min={500000} max={o.elig} step={10000} value={amt} onChange={(e) => setAmt(+e.target.value)} />
+          <div className="hint">Up to {lakh(o.elig)}.</div>
+          <div className="chips" style={{ marginTop: 10 }}>
+            {tenures.map((y) => <div key={y} className={'chip' + (ten === y ? ' on' : '')} onClick={() => setTen(y)}>{y} yrs<small>{inr(emiFor(amt, TERMS.cardRate, y * 12))}/mo</small></div>)}
+          </div>
+        </div>
+        <div className="o2-terms" style={{ marginTop: 12 }}>
+          <div className="o2-term"><div className="o2-tk">Rate</div><div className="o2-tv">{TERMS.cardRate}%</div><div className="o2-ts">floating</div></div>
+          <div className="o2-term"><div className="o2-tk">Tenure</div><div className="o2-tv">{ten} yrs</div><div className="o2-ts">{ten * 12} months</div></div>
+          <div className="o2-term"><div className="o2-tk">EMI</div><div className="o2-tv">{inr(emi)}</div><div className="o2-ts">per month</div></div>
+        </div>
+        <CoappList go={go} canAdd={false} />
+        <KV title="Login fee · shown before you pay" rows={[['Login fee', inr(fee.base)], ['GST (18%)', inr(fee.gst)], ['Total', <b>{inr(fee.total)}</b>], ['Refundable?', 'No'], ['Covers', 'You and all co-applicants']]} />
+        <div className="info-note" style={{ marginBottom: 12 }}><span className="ni"><Ic k="clock" s={16} /></span><span>Pay link valid {fee.payLinkHrs} hours. Once paid, this offer is reserved for {TERMS.offerValidDays} days and your in-principle letter is issued straight away.</span></div>
+        <div className="kv-title">Pay with</div>
+        <div className="choice">{PAY_METHODS.map((m) => (
+          <div key={m.v} className={'choice-card' + (pay === m.v ? ' sel' : '')} onClick={() => setPay(m.v)}>
+            <div className="cc-ic"><Ic k={m.ic} s={20} /></div><div className="cc-body"><div className="cc-t">{m.v}</div><div className="cc-d">{m.d}</div></div><div className="radio" />
+          </div>))}</div>
+        <div className="consents" style={{ marginTop: 12 }}>
+          <Consent on={ack} onToggle={() => setAck(!ack)}><span className="req">*</span> I understand the {inr(fee.total)} login fee is <b>non-refundable</b>, and one fee covers all co-applicants.</Consent>
+        </div>
+      </div></div>
+      <div className="cta-bar"><button className={'btn' + (ack ? '' : ' off')} onClick={() => ack && setView('paying')}>Pay {inr(fee.total)} &amp; lock <Ic k="lock" s={16} c="#fff" /></button></div>
+    </div>
+  );
+}
+
 function InPrinciple({ go }) {
-  const { data } = useJ();
-  const ask = data.ask || DEAL.ask, ten = data.tenure || DEAL.tenureYrs, m = ten * 12;
-  const amt = Math.min(ask, ltvCap(DEAL.price) * DEAL.price);
+  const { sc, data, log } = useJ();
+  const ten = data.locked ? data.locked.tenure : data.tenure || DEAL.tenureYrs, m = ten * 12;
+  const o = offerFor(sc, coIncomeOf(data), ten);
+  const ask = data.ask || dealBase(sc).ask;
+  const amt = data.locked ? data.locked.amount : Math.min(ask, o.elig);
   const emi = emiFor(amt, TERMS.cardRate, m);
-  const capacity = (foirCap(ARJUN.net) / 100 * ARJUN.net - ARJUN.existingEmi) / emiPerLakh(TERMS.cardRate, m) * 1e5;
+  const cos = activeCoapps(data);
+  const joint = coIncomeOf(data) > 0;
+  useEffect(() => { log('S5', `APPROVE_STP — in-principle letter issued after login fee${cos.length ? ` · co-applicants: ${cos.map((c) => c.first).join(', ')}` : ''}`, 'PASS'); }, []);
   return (
     <div className="app">
       <div className="o2-hero">
-        <div className="o2-top"><div className="o2-back" onClick={() => go('kyc')}><Ic k="back" s={15} c="#fff" /></div><div className="o2-eyebrow">IN-PRINCIPLE SANCTION</div><div style={{ width: 32 }} /></div>
-        <div className="o2-matched"><span className="o2-pulse" /> Decided in 4 min 52 s · no human review needed</div>
+        <div className="o2-top"><div className="o2-back" onClick={() => go('lock')}><Ic k="back" s={15} c="#fff" /></div><div className="o2-eyebrow">IN-PRINCIPLE SANCTION</div><div style={{ width: 32 }} /></div>
+        <div className="o2-matched"><span className="o2-pulse" /> Issued on payment of the login fee · no human review needed</div>
         <div className="o2-approved">Congratulations {ARJUN.first}, you&rsquo;re approved for</div>
         <div className="o2-amount">{inr(amt)}</div>
         <div className="o2-amtlabel">home loan · subject to property clearance</div>
-        <div className="o2-meta"><span>Valid till <b>21 Nov 2026</b></span><span>Ref <b className="mono" style={{ fontSize: 12 }}>{DEAL.appId}</b></span></div>
+        <div className="o2-meta"><span>Valid till <b>{TERMS.ipsValidTill}</b></span><span>Ref <b className="mono" style={{ fontSize: 12 }}>{DEAL.appId}</b></span></div>
       </div>
       <div className="scroll"><div className="o2-body">
         <div className="o2-terms">
@@ -52,12 +144,16 @@ function InPrinciple({ go }) {
           <summary>How we decided <Ic k="chev" s={16} /></summary>
           <div className="wb">
             <KV rows={[
-              ['Your salary can repay up to', lakh(capacity)], ['The house allows (90% of ₹25L)', lakh(0.9 * DEAL.price)],
-              ['You asked for', lakh(ask)], ['EMIs after this loan', `${Math.round((emi + ARJUN.existingEmi) / ARJUN.net * 100)}% of take-home`],
-              ['…once your personal loan ends', `${Math.round(emi / ARJUN.net * 100)}% (in ${ARJUN.plLeft} months)`], ['Risk grade', `${TERMS.grade} · ${TERMS.score}/1,000`]]} />
+              [joint ? 'Your joint income can repay up to' : 'Your salary can repay up to', lakh(o.foirLoan)], [`The house allows (${ltvCap(o.price) * 100}% of ${lakhS(o.price)})`, lakh(o.ltvLoan)],
+              ['You locked', lakh(amt)], ['EMIs after this loan', `${Math.round((emi + ARJUN.existingEmi) / o.inc * 100)}% of ${joint ? 'joint ' : ''}take-home`],
+              ['…once your personal loan ends', `${Math.round(emi / o.inc * 100)}% (in ${ARJUN.plLeft} months)`], ['Risk grade', `${TERMS.grade} · ${TERMS.score}/1,000`]]} />
             <div className="hint">You were 10 points short of Grade A (8.50%). Paying off the personal loan early would help at your next rate review.</div>
           </div>
         </details>
+        {data.eligNow > amt && <div className="info-note ok" style={{ marginTop: 12 }}><span className="ni"><Check s={14} /></span>
+          <span>With your co-applicant you&rsquo;re now eligible for up to <b>{lakh(data.eligNow)}</b>. Your RM can raise the locked amount before sanction, with no second fee.</span></div>}
+        <CoappList go={go} canAdd={false} />
+        <div className="hint" style={{ marginTop: cos.length ? 8 : 12 }}>Your RM can still add a co-applicant until sanction; no second fee.</div>
         <div className="o2-sec">Next: we check the house and the seller</div>
         <div className="bens">
           {[['Upload the property papers you have', 'Agreement to sell, seller’s sale deed, tax receipt…'],

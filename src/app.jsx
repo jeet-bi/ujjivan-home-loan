@@ -60,7 +60,7 @@ function App() {
     eligLoad: <BrandLoader msg="Calculating your eligibility" sub="Using only what you told us — no credit check yet" ms={2300} onDone={() => go('elig')} />,
     elig: <Eligibility go={go} />, kyc: <KycHub go={go} />, kycDecision: <KycDecision go={go} />, fin: <FinScreen go={go} />,
     uw: <Underwrite go={go} />, offer: <Offer go={go} />, coapp: <Coapp go={go} />, coappKyc: <CoappKyc go={go} />, rerun: <Rerun go={go} />,
-    ips: <InPrinciple go={go} />,
+    lock: <Lock go={go} />, ips: <InPrinciple go={go} />,
     prop: <PropHub go={go} />, propEngine: <PropEngine go={go} />, cleared: <Cleared go={go} />,
     final: <FinalOffer go={go} />, sign: <SignHub go={go} />, dcheck: <DCheck go={go} />, reg: <Registration go={go} />,
     done: <Done restart={() => reset()} />,
