@@ -26,12 +26,15 @@ function Underwrite({ go }) {
     }} />;
 }
 
-/* Stage 5 — lock the offer and pay the login fee. No offer, no fee; KYC fail or decline never pays. */
+/* Stage 5 — lock the offer and pay the login fee, in three short steps:
+   1 · confirm the loan  2 · understand the fee  3 · pay  → success → letter.
+   No offer, no fee; a KYC fail or decline never reaches this screen. */
 const PAY_METHODS = [
-  { v: 'UPI', d: 'Any UPI app · instant', ic: 'phone' },
-  { v: 'Card', d: 'Debit or credit card', ic: 'wallet' },
+  { v: 'UPI', d: 'Pay from any UPI app · instant', ic: 'phone', tag: 'Fastest' },
+  { v: 'Debit or credit card', d: 'Visa, Mastercard, RuPay', ic: 'wallet' },
   { v: 'Net banking', d: 'All major banks', ic: 'bank' },
 ];
+const LOCK_STEPS = ['Your loan', 'Login fee', 'Pay'];
 function Lock({ go }) {
   const { sc, data, set, log } = useJ();
   const fee = TERMS.loginFee;
@@ -39,11 +42,13 @@ function Lock({ go }) {
   const [ten, setTen] = useState(data.tenure || DEAL.tenureYrs);
   const o = offerFor(sc, coIncomeOf(data), ten);
   const [amt, setAmt] = useState(Math.min(data.ask || o.elig, o.elig));
+  const [step, setStep] = useState(data.feePaid ? 'paid' : 0);
   const [ack, setAck] = useState(false);
   const [pay, setPay] = useState('UPI');
-  const [view, setView] = useState(data.feePaid ? 'paid' : 'form');
   const [ageSheet, setAgeSheet] = useState(null);
   const p = personaOf(data), maxT = maxTenureAlone(data);
+  const cos = activeCoapps(data);
+  const pending = cos.filter((c) => c.status !== 'done');
   useEffect(() => {
     if (data.feePaid) return;
     if (!offerExists) log('FEE-RULE', 'No offer yet → no fee asked', 'INFO');
@@ -57,6 +62,7 @@ function Lock({ go }) {
     log('COAPP-AGE', `Age ${ARJUN.age} + ${y} yrs = ${ARJUN.age + y} > ${p.ageLimit} at maturity`, 'FLAG');
     setAgeSheet(y);
   };
+  const locked = data.locked || { amount: amt, tenure: ten };
 
   if (!offerExists) return (
     <div className="app">
@@ -67,57 +73,96 @@ function Lock({ go }) {
       <div className="cta-bar"><button className="btn" onClick={() => go('kyc')}>Go to KYC</button></div>
     </div>
   );
-  if (view === 'paying') return (
+  if (step === 'paying') return (
     <div className="sub"><Fetching title={`Paying ${inr(fee.total)}`} sub={`${pay} · secure payment page`}
       lines={[[`Opening ${pay}`, ''], ['Payment authorised', inr(fee.total)], ['Receipt issued', 'RCPT-0482-01'], ['Offer reserved', `${TERMS.offerValidDays} days`]]}
       onDone={() => {
         set({ feePaid: true, locked: { amount: amt, tenure: ten }, ask: amt, tenure: ten });
         log('LOGIN-FEE', `PAID ${inr(fee.total)} (${inr(fee.base)} + GST ${inr(fee.gst)}) via ${pay} · covers all co-applicants`, 'PASS');
         log('LOCK', `${lakhS(amt)} · ${ten} yrs · reserved ${TERMS.offerValidDays} days`, 'PASS');
-        go('ips');
+        setStep('done');
       }} /></div>
   );
-  if (view === 'paid') return (
-    <div className="app">
-      <FlowHeader title="Offer locked" sub="Login fee paid" stepNo={`Stage 5 / ${STAGE_COUNT}`} pct={58} onBack={() => go('ips')} />
-      <div className="scroll"><div className="flow-body">
+  if (step === 'done') return <SubDone title="Your offer is locked" chip={`Paid ${inr(fee.total)} · receipt sent to your email`}
+    line={`${inr(locked.amount)} for ${locked.tenure} years is reserved for you for ${TERMS.offerValidDays} days. Your in-principle letter is ready.`}
+    cta="View my in-principle letter" onDone={() => go('ips')} />;
+  if (step === 'paid') return (
+    <div className="sub">
+      <SubHead title="Offer locked" sub="Login fee paid" tag={`STAGE 5 / ${STAGE_COUNT}`} onBack={() => go('ips')} />
+      <div className="scroll"><div className="sub-body">
         <div className="sub-lede"><div className="sl-ic ok"><Check s={24} /></div><h2>You&rsquo;re all set</h2><p>Your offer is reserved for {TERMS.offerValidDays} days. No second fee, even if your RM adds a co-applicant later.</p></div>
-        <KV title="Receipt" rows={[['Locked amount', inr(data.locked ? data.locked.amount : amt)], ['Tenure', `${data.locked ? data.locked.tenure : ten} years`], ['Login fee', inr(fee.base)], ['GST', inr(fee.gst)], ['Paid', inr(fee.total)], ['Receipt', 'RCPT-0482-01', 1]]} />
+        <KV title="Receipt" rows={[['Locked amount', inr(locked.amount)], ['Tenure', `${locked.tenure} years`], ['Paid', inr(fee.total)], ['Receipt', 'RCPT-0482-01', 1]]} />
       </div></div>
-      <div className="cta-bar"><button className="btn" onClick={() => go('ips')}>View my in-principle letter <Ic k="arrow" s={16} c="#fff" /></button></div>
+      <div className="sub-cta"><button className="btn teal" onClick={() => go('ips')}>View my in-principle letter</button></div>
     </div>
   );
+
+  const back = step === 0 ? () => go('offer') : () => setStep(step - 1);
   return (
-    <div className="app">
-      <FlowHeader title="Lock your offer" sub={`Reserved for ${TERMS.offerValidDays} days once paid`} stepNo={`Stage 5 / ${STAGE_COUNT}`} pct={54} onBack={() => go('offer')} />
-      <div className="scroll"><div className="flow-body">
-        <div className="slider-card" style={{ marginTop: 0 }}>
-          <div className="sh"><span>Amount</span><b>{inr(amt)}</b></div>
-          <input className="range" type="range" min={500000} max={o.elig} step={10000} value={amt} onChange={(e) => setAmt(+e.target.value)} />
-          <div className="hint">Up to {lakh(o.elig)}.</div>
-          <div className="chips" style={{ marginTop: 10 }}>
-            {tenures.map((y) => <div key={y} className={'chip' + (ten === y ? ' on' : '')} onClick={() => pickTen(y)}>{y} yrs<small>{tenureOk(data, y) ? `${inr(emiFor(amt, TERMS.cardRate, y * 12))}/mo` : 'needs co-applicant'}</small></div>)}
+    <div className="sub">
+      <SubHead title="Lock your offer" sub={`Step ${step + 1} of 3 · ${LOCK_STEPS[step]}`} tag={`STAGE 5 / ${STAGE_COUNT}`} step={step} total={3} onBack={back} />
+      <div className="scroll"><div className="sub-body">
+        {step === 0 && <Fragment>
+          <div className="elig-hero">
+            <div className="lab2">Your monthly EMI</div>
+            <div className="big">{inr(emi)}</div>
+            <div className="disc">{inr(amt)} over {ten} years at {TERMS.cardRate}% floating</div>
           </div>
-          <div className="hint">{ten > maxT ? 'Kept by your younger earning co-applicant.' : `Up to ${maxT} years on your own (age ${p.ageLimit} at maturity).`}</div>
-        </div>
-        <div className="o2-terms" style={{ marginTop: 12 }}>
-          <div className="o2-term"><div className="o2-tk">Rate</div><div className="o2-tv">{TERMS.cardRate}%</div><div className="o2-ts">floating</div></div>
-          <div className="o2-term"><div className="o2-tk">Tenure</div><div className="o2-tv">{ten} yrs</div><div className="o2-ts">{ten * 12} months</div></div>
-          <div className="o2-term"><div className="o2-tk">EMI</div><div className="o2-tv">{inr(emi)}</div><div className="o2-ts">per month</div></div>
-        </div>
-        <CoappList go={go} canAdd={false} />
-        <KV title="Login fee · shown before you pay" rows={[['Login fee', inr(fee.base)], ['GST (18%)', inr(fee.gst)], ['Total', <b>{inr(fee.total)}</b>], ['Refundable?', 'No'], ['Covers', 'You and all co-applicants']]} />
-        <div className="info-note" style={{ marginBottom: 12 }}><span className="ni"><Ic k="clock" s={16} /></span><span>Pay link valid {fee.payLinkHrs} hours. Once paid, this offer is reserved for {TERMS.offerValidDays} days and your in-principle letter is issued straight away.</span></div>
-        <div className="kv-title">Pay with</div>
-        <div className="choice">{PAY_METHODS.map((m) => (
-          <div key={m.v} className={'choice-card' + (pay === m.v ? ' sel' : '')} onClick={() => setPay(m.v)}>
-            <div className="cc-ic"><Ic k={m.ic} s={20} /></div><div className="cc-body"><div className="cc-t">{m.v}</div><div className="cc-d">{m.d}</div></div><div className="radio" />
-          </div>))}</div>
-        <div className="consents" style={{ marginTop: 12 }}>
-          <Consent on={ack} onToggle={() => setAck(!ack)}><span className="req">*</span> I understand the {inr(fee.total)} login fee is <b>non-refundable</b>, and one fee covers all co-applicants.</Consent>
-        </div>
+          <div className="slider-card">
+            <div className="sh"><span>Loan amount</span><b>{inr(amt)}</b></div>
+            <input className="range" type="range" min={500000} max={o.elig} step={10000} value={amt} onChange={(e) => setAmt(+e.target.value)} />
+            <div className="hint">You can go up to {lakh(o.elig)}.</div>
+          </div>
+          <div className="slider-card">
+            <div className="sh"><span>Tenure</span><b>{ten} years</b></div>
+            <div className="chips" style={{ marginTop: 10 }}>
+              {tenures.map((y) => <div key={y} className={'chip' + (ten === y ? ' on' : '')} onClick={() => pickTen(y)}>{y} yrs<small>{tenureOk(data, y) ? `${inr(emiFor(amt, TERMS.cardRate, y * 12))}/mo` : 'needs co-applicant'}</small></div>)}
+            </div>
+            <div className="hint">{ten > maxT ? 'Kept by your younger earning co-applicant.' : `Longer tenure, smaller EMI. Up to ${maxT} years on your own.`}</div>
+          </div>
+        </Fragment>}
+
+        {step === 1 && <Fragment>
+          <div className="fee-card">
+            <div className="fee-lab">One-time login fee</div>
+            <div className="fee-amt">{inr(fee.total)}</div>
+            <div className="fee-sub">incl. GST · paid once for the whole application</div>
+          </div>
+          <div className="kv-title">What you get</div>
+          <div className="bens">
+            <div className="ben"><span className="tick"><Check s={11} /></span>{inr(amt)} for {ten} years reserved for {TERMS.offerValidDays} days</div>
+            <div className="ben"><span className="tick"><Check s={11} /></span>Your in-principle letter, straight away</div>
+            <div className="ben"><span className="tick"><Check s={11} /></span>Covers you and every co-applicant, with no second fee</div>
+          </div>
+          {pending.length > 0 && <div className="info-note" style={{ marginTop: 12 }}><span className="ni"><Ic k="clock" s={16} /></span>
+            <span>{pending.map((c) => c.first).join(' and ')} {pending.length > 1 ? 'are' : 'is'} still verifying. You can pay now; we re-run your offer when they finish.</span></div>}
+          <div className="info-note warn" style={{ marginTop: 12 }}><span className="ni"><Ic k="info" s={16} /></span><span><b>Non-refundable.</b> The fee covers our checks and isn&rsquo;t returned if you decide not to go ahead.</span></div>
+          <details className="why" style={{ marginTop: 12 }}>
+            <summary>See the breakdown <Ic k="chev" s={16} /></summary>
+            <div className="wb"><KV rows={[['Login fee', inr(fee.base)], ['GST (18%)', inr(fee.gst)], ['Total', inr(fee.total)]]} /></div>
+          </details>
+          <div className="consents" style={{ marginTop: 6 }}>
+            <Consent on={ack} onToggle={() => setAck(!ack)}>I understand the {inr(fee.total)} fee is non-refundable.</Consent>
+          </div>
+        </Fragment>}
+
+        {step === 2 && <Fragment>
+          <div className="pay-strip"><span>Paying Ujjivan SFB</span><b>{inr(fee.total)}</b></div>
+          <div className="kv-title">Choose how to pay</div>
+          <div className="choice">{PAY_METHODS.map((m) => (
+            <div key={m.v} className={'choice-card' + (pay === m.v ? ' sel' : '')} onClick={() => setPay(m.v)}>
+              <div className="cc-ic"><Ic k={m.ic} s={20} /></div>
+              <div className="cc-body"><div className="cc-t">{m.v}{m.tag && <span className="tk-tag" style={{ marginLeft: 6 }}>{m.tag}</span>}</div><div className="cc-d">{m.d}</div></div><div className="radio" />
+            </div>))}</div>
+          <div className="hub-secure" style={{ marginTop: 14 }}><Ic k="lock" s={13} /> Secure payment · we never store your card or UPI PIN</div>
+          <div className="hint center">This payment link stays valid for {fee.payLinkHrs} hours.</div>
+        </Fragment>}
       </div></div>
-      <div className="cta-bar"><button className={'btn' + (ack ? '' : ' off')} onClick={() => ack && setView('paying')}>Pay {inr(fee.total)} &amp; lock <Ic k="lock" s={16} c="#fff" /></button></div>
+      <div className="sub-cta">
+        {step === 0 && <button className="btn" onClick={() => setStep(1)}>Looks good <Ic k="arrow" s={16} c="#fff" /></button>}
+        {step === 1 && <button className={'btn' + (ack ? '' : ' off')} onClick={() => ack && setStep(2)}>Continue to pay {inr(fee.total)} <Ic k="arrow" s={16} c="#fff" /></button>}
+        {step === 2 && <button className="btn" onClick={() => setStep('paying')}><Ic k="lock" s={16} c="#fff" /> Pay {inr(fee.total)} securely</button>}
+      </div>
       {ageSheet && (
         <Sheet onClose={() => setAgeSheet(null)}>
           <h3>{ageSheet} years runs past age {p.ageLimit}</h3>
