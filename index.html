@@ -607,12 +607,18 @@ const personaOf = (data) => PERSONAS[EMP_PERSONA[data.emp] || 'salaried'];
 
 /* Occupation → financial (income can count) or not, and the data lane we run for them */
 const OCCUPATIONS = [
-  { v: 'Salaried', fin: true, lane: 'AA + EPFO' }, { v: 'Cash salary', fin: true, lane: 'AA + employer letter' },
-  { v: 'Professional', fin: true, lane: 'GST + ITR' }, { v: 'Business owner', fin: true, lane: 'GST + ITR' },
-  { v: 'Informal', fin: true, lane: 'AA + field visit' }, { v: 'Working abroad', fin: true, lane: 'NRE/NRO via AA' },
-  { v: 'Pensioner', fin: true, lane: 'AA pension credits' }, { v: 'Homemaker', fin: false },
-  { v: 'Student', fin: false }, { v: 'Retired, no pension', fin: false },
+  { v: 'Salaried', fin: true, lane: 'AA + EPFO', docs: ['Bank statement via Account Aggregator (12 months)', 'EPFO / UAN', 'Last 3 salary slips'] },
+  { v: 'Cash salary', fin: true, lane: 'AA + employer letter', docs: ['Bank statement via Account Aggregator (12 months)', 'Employer letter with salary'] },
+  { v: 'Professional', fin: true, lane: 'GST + ITR', docs: ['ITR with computation (2 years)', 'GST returns (12 months)', 'Bank statement via Account Aggregator (12 months)', 'Professional registration'] },
+  { v: 'Business owner', fin: true, lane: 'GST + ITR', docs: ['ITR with computation (2 years)', 'GST returns (12 months)', 'Bank statement via Account Aggregator (12 months)', 'Business proof (Udyam / GST certificate)'] },
+  { v: 'Informal', fin: true, lane: 'AA + field visit', docs: ['Bank statement via Account Aggregator (12 months)', 'Income assessment at a field visit'] },
+  { v: 'Working abroad', fin: true, lane: 'NRE/NRO via AA', docs: ['NRE / NRO statement via Account Aggregator', 'Passport and visa', 'Overseas salary slips (3 months)'] },
+  { v: 'Pensioner', fin: true, lane: 'AA pension credits', docs: ['Pension credits via Account Aggregator', 'Pension payment order (PPO)'] },
+  { v: 'Homemaker', fin: false, docs: [] }, { v: 'Student', fin: false, docs: [] }, { v: 'Retired, no pension', fin: false, docs: [] },
 ];
+/* Every co-applicant gives these; financial ones add their occupation's documents (only when their income counts) */
+const COAPP_BASE_DOCS = ['Mobile OTP consent', 'PAN', 'Aadhaar via DigiLocker', 'Live selfie', 'Credit bureau consent'];
+const coappDocs = (c) => [...COAPP_BASE_DOCS, ...(c.financial && c.countIncome ? occOf(c.occ).docs : [])];
 const occOf = (v) => OCCUPATIONS.find((o) => o.v === v) || OCCUPATIONS[0];
 
 /* Non-financial co-applicant: bureau hard rules only */
@@ -654,9 +660,9 @@ const SCENARIOS = [
   { id: 'valLow', label: 'Valuation 88% of price → counter-offer (P-01)', desc: 'Valuer reports ₹22.0L. LTV re-computed on valuation, sanction becomes ₹19.8L and own contribution rises; Arjun accepts in-app.' },
   { id: 'sellerLoan', label: "Seller's house is mortgaged → split payout (P-10 / D-10)", desc: "Seller declares an SBI home loan. Foreclosure letter collected; disbursement pays the seller's lender first, balance to the seller." },
   { id: 'sellerQR', label: 'Seller misses link → valuer QR on site', desc: 'Seller link sits idle past 48 h. Valuer shows a geo-fenced QR at the visit; seller completes KYC on his own phone and originals are sighted.' },
-  { id: 'coappUplift', label: 'Bigger flat, income-limited → co-applicant raises the offer', desc: 'Price ₹45L, ask ₹36L. Arjun alone is capped by FOIR at about ₹33L. Arjun adds Kavya on the same phone ("Do it with me"); the re-run lifts the offer to about ₹36L.' },
+  { id: 'coappUplift', label: 'Bigger flat, income-limited → co-applicant raises the offer', desc: 'Price ₹45L, ask ₹36L. Arjun alone is capped by FOIR at about ₹33L. On the sanction page Arjun taps "Increase loan amount" and adds Kavya on the same phone ("Do it with me"), with Kavya's salary documents; the re-run lifts the offer to about ₹36L.' },
   { id: 'coappMandatory', label: 'Joint owner → co-applicant mandatory', desc: 'Lead says "Jointly with spouse", so the co-applicant step opens with no skip. Kavya gets an invite link; Arjun locks and pays while Kavya is pending, and the offer updates when Kavya finishes.' },
-  { id: 'coappSkip', label: 'Customer skips the co-applicant', desc: 'Price ₹45L, income-limited. Arjun tries to raise the amount → touch 1 → No → touch 2 → Skip → locks the lower offer and pays.' },
+  { id: 'coappSkip', label: 'Customer skips the co-applicant', desc: 'Price ₹45L, income-limited. Arjun taps "Lock this offer" → touch 1 → No → touch 2 → Skip → locks the lower offer and pays.' },
 ];
 
 const STAGES = [
@@ -1850,6 +1856,8 @@ function Lock({ go }) {
   const [ack, setAck] = useState(false);
   const [pay, setPay] = useState('UPI');
   const [view, setView] = useState(data.feePaid ? 'paid' : 'form');
+  const [ageSheet, setAgeSheet] = useState(null);
+  const p = personaOf(data), maxT = maxTenureAlone(data);
   useEffect(() => {
     if (data.feePaid) return;
     if (!offerExists) log('FEE-RULE', 'No offer yet → no fee asked', 'INFO');
@@ -1857,7 +1865,12 @@ function Lock({ go }) {
   }, []);
   useEffect(() => { if (amt > o.elig) setAmt(o.elig); }, [o.elig]);
   const emi = emiFor(amt, TERMS.cardRate, ten * 12);
-  const tenures = [...new Set([...TENURE_OPTIONS, ten])].filter((y) => tenureOk(data, y) || y === ten).sort((a, b) => a - b);
+  const tenures = [...new Set([...TENURE_OPTIONS, ten])].sort((a, b) => a - b);
+  const pickTen = (y) => {
+    if (tenureOk(data, y)) { setTen(y); return; }
+    log('COAPP-AGE', `Age ${ARJUN.age} + ${y} yrs = ${ARJUN.age + y} > ${p.ageLimit} at maturity`, 'FLAG');
+    setAgeSheet(y);
+  };
 
   if (!offerExists) return (
     <div className="app">
@@ -1897,8 +1910,9 @@ function Lock({ go }) {
           <input className="range" type="range" min={500000} max={o.elig} step={10000} value={amt} onChange={(e) => setAmt(+e.target.value)} />
           <div className="hint">Up to {lakh(o.elig)}.</div>
           <div className="chips" style={{ marginTop: 10 }}>
-            {tenures.map((y) => <div key={y} className={'chip' + (ten === y ? ' on' : '')} onClick={() => setTen(y)}>{y} yrs<small>{inr(emiFor(amt, TERMS.cardRate, y * 12))}/mo</small></div>)}
+            {tenures.map((y) => <div key={y} className={'chip' + (ten === y ? ' on' : '')} onClick={() => pickTen(y)}>{y} yrs<small>{tenureOk(data, y) ? `${inr(emiFor(amt, TERMS.cardRate, y * 12))}/mo` : 'needs co-applicant'}</small></div>)}
           </div>
+          <div className="hint">{ten > maxT ? 'Kept by your younger earning co-applicant.' : `Up to ${maxT} years on your own (age ${p.ageLimit} at maturity).`}</div>
         </div>
         <div className="o2-terms" style={{ marginTop: 12 }}>
           <div className="o2-term"><div className="o2-tk">Rate</div><div className="o2-tv">{TERMS.cardRate}%</div><div className="o2-ts">floating</div></div>
@@ -1918,6 +1932,14 @@ function Lock({ go }) {
         </div>
       </div></div>
       <div className="cta-bar"><button className={'btn' + (ack ? '' : ' off')} onClick={() => ack && setView('paying')}>Pay {inr(fee.total)} &amp; lock <Ic k="lock" s={16} c="#fff" /></button></div>
+      {ageSheet && (
+        <Sheet onClose={() => setAgeSheet(null)}>
+          <h3>{ageSheet} years runs past age {p.ageLimit}</h3>
+          <p className="lede">You&rsquo;d be {ARJUN.age + ageSheet} when the loan ends. A younger earning co-applicant keeps the {ageSheet}-year tenure. Otherwise we cap it at {maxT} years.</p>
+          <button className="btn teal" onClick={() => { set({ tenure: ageSheet, coappReason: `Your ${ageSheet}-year tenure runs past age ${p.ageLimit}; a younger earning co-applicant keeps it.`, coappMust: false }); go('coapp'); }}>Add a younger earning co-applicant</button>
+          <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => { log('COAPP-AGE', `Tenure capped at ${maxT} yrs`, 'INFO'); setTen(maxT); setAgeSheet(null); }}>Cap at {maxT} years</button>
+        </Sheet>
+      )}
     </div>
   );
 }
@@ -1935,7 +1957,7 @@ function InPrinciple({ go }) {
   return (
     <div className="app">
       <div className="o2-hero">
-        <div className="o2-top"><div className="o2-back" onClick={() => go('lock')}><Ic k="back" s={15} c="#fff" /></div><div className="o2-eyebrow">IN-PRINCIPLE SANCTION</div><div style={{ width: 32 }} /></div>
+        <div className="o2-top"><div className="o2-back" onClick={() => go('lock')}><Ic k="back" s={15} c="#fff" /></div><div className="o2-eyebrow">OFFER LOCKED · IN-PRINCIPLE LETTER</div><div style={{ width: 32 }} /></div>
         <div className="o2-matched"><span className="o2-pulse" /> Issued on payment of the login fee · no human review needed</div>
         <div className="o2-approved">Congratulations {ARJUN.first}, you&rsquo;re approved for</div>
         <div className="o2-amount">{inr(amt)}</div>
@@ -1981,7 +2003,7 @@ function InPrinciple({ go }) {
 }
 
 /* ── coapp.jsx ── */
-/* Stage 4 — offer preview, two-touch co-applicant nudge, co-applicant step (invite or "do it with me"),
+/* Stage 4 — in-principle sanction (lock or increase), two-touch co-applicant nudge, co-applicant step (invite or "do it with me"),
    co-applicant KYC and the offer re-run. Policy (who is mandatory, who is offered) lives in data.jsx. */
 
 const initialsOf = (n) => n.trim().split(/\s+/).filter(Boolean).map((w) => w[0]).filter((_, i, a) => i === 0 || i === a.length - 1).join('').toUpperCase();
@@ -1998,6 +2020,7 @@ function coappRuleLogs(c, log, fail) {
   log('COAPP-F-02', `${c.first}: hard rules 9/9 (NFB set)`, 'PASS');
   log('COAPP-F-03', `${c.first}: ${occOf(c.occ).lane} · net ${inr(c.net)} / month verified`, 'PASS');
   log('COAPP-F-04', `${c.first}: income counted in FOIR`, 'PASS');
+  occOf(c.occ).docs.forEach((d, i) => log(`COAPP-DOC-0${i + 1}`, `${c.first}: ${d}`, 'PASS'));
 }
 
 /* Co-applicants on file, with live invite status. canAdd hides "Add another" (e.g. on the letter). */
@@ -2049,109 +2072,126 @@ function CoappList({ go, canAdd = true }) {
   );
 }
 
-/* Offer preview: amount + tenure, mandatory check first, then the two-touch nudge */
+/* In-principle sanction (previous page design), before the fee. Two ways forward:
+   primary "Lock this offer" (skips the co-applicant, so it carries the two-touch nudge) and
+   secondary "Increase loan amount" (co-applicant path; honest about when a co-applicant can't help). */
 function Offer({ go }) {
   const { sc, data, set, log } = useJ();
-  const b = dealBase(sc), ask = data.ask || b.ask, p = personaOf(data);
+  const b = dealBase(sc), ask = data.ask || b.ask;
   const cos = activeCoapps(data);
   const reason = mandatoryReason(data);
   const mustAdd = !!reason && cos.length === 0;
-  const [ten, setTen] = useState(data.tenure || DEAL.tenureYrs);
+  const ten = data.tenure || DEAL.tenureYrs, m = ten * 12;
   const o = offerFor(sc, coIncomeOf(data), ten);
-  const [amt, setAmt] = useState(Math.min(ask, o.elig));
-  const [sheet, setSheet] = useState(null); // { k: 'n1' | 'n2' | 'ltv' | 'age', from, yrs }
+  const amt = Math.min(ask, o.elig);
+  const [sheet, setSheet] = useState(null); // 'inc' | 'n1' | 'n2'
   const [earn, setEarn] = useState(data.coappEst || 35000);
-  const [capHint, setCapHint] = useState(false);
   const nudge = data.nudge || {};
+  const joint = coIncomeOf(data) > 0;
 
   useEffect(() => {
     if (mustAdd) { log('COAPP-MAND', reason, 'FLAG'); set({ coappReason: reason, coappMust: true }); go('coapp'); }
     else if (!data.offerShown) set({ offerShown: true });
   }, []);
-  useEffect(() => { if (amt > o.elig) setAmt(o.elig); }, [o.elig]);
   if (mustAdd) return null;
 
-  const min = 500000, max = Math.ceil(Math.max(ask, o.ltvLoan, o.elig + 250000) / 50000) * 50000;
-  const emi = emiFor(amt, TERMS.cardRate, ten * 12);
+  const emi = emiFor(amt, TERMS.cardRate, m);
   const Y = coappEstimate(o, earn), Z = Math.max(0, Y - o.elig);
-  const emiY = emiFor(Y, TERMS.cardRate, ten * 12), emiE = emiFor(o.elig, TERMS.cardRate, ten * 12);
-  const tenures = [...new Set([...TENURE_OPTIONS, ten])].sort((a, c) => a - c);
-  const maxT = maxTenureAlone(data);
+  const emiY = emiFor(Y, TERMS.cardRate, m), emiE = emiFor(o.elig, TERMS.cardRate, m);
+  const canAdd = cos.length < MAX_COAPPS;
+  const helps = o.limit === 'FOIR'; // a co-applicant's income only helps when income is the limit
 
-  const openNudge = (from) => {
-    set({ nudge: { ...nudge, t1: true } });
-    if (o.limit === 'LTV') {
-      log('COAPP-NUDGE-1', `Shown on ${from === 'raise' ? 'raising the amount' : 'Continue'} · LTV-limited → no uplift promised`, 'INFO');
-      setSheet({ k: 'ltv', from });
-    } else {
-      log('COAPP-NUDGE-1', `Shown on ${from === 'raise' ? 'raising the amount' : 'Continue'} · FOIR-limited at ${lakhS(o.elig)}`, 'INFO');
-      setSheet({ k: 'n1', from });
+  const goLock = () => { set({ ask: amt, tenure: ten }); log('OFFER', `Lock chosen · ${lakhS(amt)} · ${ten} yrs · EMI ${inr(emi)}`, 'INFO'); go('lock'); };
+  const goAdd = () => { set({ coappEst: earn, coappReason: null, coappMust: false }); go('coapp'); };
+  const onLock = () => {
+    if (cos.length === 0 && !nudge.t1 && helps && canAdd) {
+      set({ nudge: { ...nudge, t1: true } });
+      log('COAPP-NUDGE-1', `Shown on "Lock this offer" · FOIR-limited at ${lakhS(o.elig)}`, 'INFO');
+      setSheet('n1'); return;
     }
+    if (cos.length === 0 && !helps) log('COAPP-NUDGE-1', `Not shown · LTV-limited, a co-applicant would not raise ${lakhS(o.elig)}`, 'INFO');
+    goLock();
   };
-  const onAmt = (v) => {
-    if (v <= o.elig) { setAmt(v); setCapHint(false); return; }
-    setAmt(o.elig);
-    // touch 1 shows once, the first time they push past the offer (cash-salary personas always reach it via Continue too)
-    if (!nudge.t1 && cos.length === 0) openNudge('raise');
-    else setCapHint(true);
-  };
-  const goLock = () => { set({ ask: amt, tenure: ten }); log('OFFER', `Chosen ${lakhS(amt)} · ${ten} yrs · EMI ${inr(emi)}`, 'INFO'); go('lock'); };
-  const goAdd = (why) => { set({ coappEst: earn, coappReason: why || null, coappMust: false }); go('coapp'); };
-  const onContinue = () => { if (!nudge.t1 && cos.length === 0) openNudge('continue'); else goLock(); };
-  const pickTen = (y) => {
-    if (!tenureOk(data, y)) {
-      log('COAPP-AGE', `Age ${ARJUN.age} + ${y} yrs = ${ARJUN.age + y} > ${p.ageLimit} at maturity`, 'FLAG');
-      setSheet({ k: 'age', yrs: y }); return;
-    }
-    setTen(y);
+  const onIncrease = () => {
+    log('INCREASE', `Customer chose "Increase loan amount" · ${o.limit}-limited at ${lakhS(o.elig)}`, 'INFO');
+    setSheet('inc');
   };
 
   return (
     <div className="app">
-      <FlowHeader title="Your offer" sub="From verified data · not a sanction yet" stepNo={`Stage 4 / ${STAGE_COUNT}`} pct={44} onBack={() => go('fin')} />
-      <div className="scroll"><div className="flow-body">
-        <div className="elig-hero">
-          <div className="lab2">You can borrow up to</div>
-          <div className="big">{lakh(o.elig)}</div>
-          <div className={'fit' + (ask <= o.elig ? '' : ' no')}>{ask <= o.elig ? <Check s={11} /> : <Ic k="info" s={13} />} {ask <= o.elig ? `Your ${lakh(ask)} request fits.` : `You asked for ${lakh(ask)}.`}</div>
-          <div className="disc">{o.limit === 'FOIR'
-            ? `Limited by your income: EMIs can take up to ${o.foirPct}% of ${cos.some((c) => c.status === 'done' && c.countIncome) ? 'your joint' : 'your'} take-home.`
-            : `Limited by the property value: ${ltvCap(o.price) * 100}% of ${lakh(o.price)}.`} Valid {TERMS.offerValidDays} days once locked.</div>
-        </div>
-
-        <div className="slider-card">
-          <div className="sh"><span>Loan amount</span><b>{inr(amt)}</b></div>
-          <input className="range" type="range" min={min} max={max} step={10000} value={amt} onChange={(e) => onAmt(+e.target.value)} />
-          <div className={'hint' + (capHint ? ' warn' : '')}>{capHint
-            ? (o.limit === 'LTV' ? `The property value caps this at ${lakh(o.elig)}.` : `Your offer tops out at ${lakh(o.elig)}${cos.length < MAX_COAPPS ? '. Another earning co-applicant could raise it.' : '.'}`)
-            : `Slide up to ${lakh(o.elig)}. Less is fine too.`}</div>
-        </div>
-
-        <div className="slider-card">
-          <div className="sh"><span>Tenure</span><b>{ten} years</b></div>
-          <div className="chips" style={{ marginTop: 10 }}>
-            {tenures.map((y) => (
-              <div key={y} className={'chip' + (ten === y ? ' on' : '')} onClick={() => pickTen(y)}>
-                {y} yrs<small>{inr(emiFor(amt, TERMS.cardRate, y * 12))}/mo</small>
-              </div>
-            ))}
-          </div>
-          <div className="hint">{tenureOk(data, ten) && ten > maxT ? 'Kept by your younger earning co-applicant.' : `Up to ${maxT} years on your own (age ${p.ageLimit} at maturity).`}</div>
-        </div>
-
-        <div className="o2-terms" style={{ marginTop: 12 }}>
-          <div className="o2-term"><div className="o2-tk">Rate</div><div className="o2-tv">{TERMS.cardRate}%</div><div className="o2-ts">floating</div></div>
+      <div className="o2-hero">
+        <div className="o2-top"><div className="o2-back" onClick={() => go('fin')}><Ic k="back" s={15} c="#fff" /></div><div className="o2-eyebrow">IN-PRINCIPLE SANCTION</div><div style={{ width: 32 }} /></div>
+        <div className="o2-matched"><span className="o2-pulse" /> Decided in 4 min 52 s · no human review needed</div>
+        <div className="o2-approved">Congratulations {ARJUN.first}, you&rsquo;re approved for</div>
+        <div className="o2-amount">{inr(amt)}</div>
+        <div className="o2-amtlabel">home loan · subject to property clearance</div>
+        <div className="o2-meta"><span>Valid <b>{TERMS.offerValidDays} days</b> once locked</span><span>Ref <b className="mono" style={{ fontSize: 12 }}>{DEAL.appId}</b></span></div>
+      </div>
+      <div className="scroll"><div className="o2-body">
+        <div className="o2-terms">
+          <div className="o2-term"><div className="o2-tk">Rate</div><div className="o2-tv">{TERMS.cardRate}%</div><div className="o2-ts">floating · reset quarterly</div></div>
+          <div className="o2-term"><div className="o2-tk">Tenure</div><div className="o2-tv">{m} mo</div><div className="o2-ts">{ten} years</div></div>
           <div className="o2-term"><div className="o2-tk">EMI</div><div className="o2-tv">{inr(emi)}</div><div className="o2-ts">per month</div></div>
-          <div className="o2-term"><div className="o2-tk">Valid</div><div className="o2-tv">{TERMS.offerValidDays} d</div><div className="o2-ts">once locked</div></div>
         </div>
-
-        <CoappList go={go} />
-        {cos.length === 0 && <div className="hint" style={{ marginTop: 12 }}>A family member who earns can join as co-applicant to raise your amount.</div>}
+        {ask > o.elig && <div className="info-note warn" style={{ marginTop: 12 }}><span className="ni"><Ic k="info" s={16} /></span>
+          <span>You asked for {lakh(ask)}. {helps ? `Your ${joint ? 'joint ' : ''}income caps this offer at ${lakh(o.elig)}.` : `The property value caps this offer at ${lakh(o.elig)}.`}</span></div>}
+        <details className="why" style={{ marginTop: 12 }}>
+          <summary>How we decided <Ic k="chev" s={16} /></summary>
+          <div className="wb">
+            <KV rows={[
+              [joint ? 'Your joint income can repay up to' : 'Your salary can repay up to', lakh(o.foirLoan)], [`The house allows (${ltvCap(o.price) * 100}% of ${lakhS(o.price)})`, lakh(o.ltvLoan)],
+              ['You asked for', lakh(ask)], ['EMIs after this loan', `${Math.round((emi + ARJUN.existingEmi) / o.inc * 100)}% of ${joint ? 'joint ' : ''}take-home`],
+              ['…once your personal loan ends', `${Math.round(emi / o.inc * 100)}% (in ${ARJUN.plLeft} months)`], ['Risk grade', `${TERMS.grade} · ${TERMS.score}/1,000`]]} />
+            <div className="hint">You were 10 points short of Grade A (8.50%). Paying off the personal loan early would help at your next rate review.</div>
+          </div>
+        </details>
+        <CoappList go={go} canAdd={false} />
+        <div className="o2-sec">Next: we check the house and the seller</div>
+        <div className="bens">
+          {[['Lock your offer', `A one-time login fee of ${inr(TERMS.loginFee.total)} reserves it for ${TERMS.offerValidDays} days`],
+            ['Upload the property papers you have', 'Agreement to sell, seller’s sale deed, tax receipt…'],
+            ['Invite your seller', 'He verifies identity, ownership and bank on his own phone (~10 min)'],
+            ['Book the valuer’s visit', 'An empanelled valuer inspects the house — usually within 48 hrs'],
+            ['Our lawyers check the title', '30-year title search, encumbrance and court records — no action from you']].map(([t, d]) => (
+            <div className="ben" key={t}><span className="tick or"><Ic k="arrow" s={11} /></span><div>{t}<div className="hint" style={{ marginTop: 1 }}>{d}</div></div></div>
+          ))}
+        </div>
+        <div className="info-note" style={{ marginTop: 14 }}><span className="ni"><Ic k="info" s={16} /></span>
+          <span>This letter is non-binding. Your final offer and Key Facts Statement come once the property clears — usually 2–5 working days.</span></div>
+        <div className="center"><button className="link-btn"><Ic k="download" s={14} /> Download sanction letter (PDF)</button></div>
       </div></div>
-      <HelpFab />
-      <div className="cta-bar"><button className="btn" onClick={onContinue}>Continue to lock your offer <Ic k="arrow" s={16} c="#fff" /></button></div>
+      <div className="cta-bar">
+        <button className="btn" onClick={onLock}><Ic k="lock" s={16} c="#fff" /> Lock this offer</button>
+        {canAdd ? <button className="btn ghost" style={{ marginTop: 10 }} onClick={onIncrease}>Increase loan amount</button>
+          : <div className="hint center" style={{ marginTop: 8 }}>Two co-applicants added. Need more? Your RM can add them.</div>}
+      </div>
 
-      {sheet && sheet.k === 'n1' && (
+      {sheet === 'inc' && (
+        <Sheet onClose={() => setSheet(null)}>
+          <h3>Increase your loan amount</h3>
+          {amt < o.elig && <p className="lede">On your own you can already go up to <b>{lakh(o.elig)}</b>.
+            <span className="link-btn" style={{ display: 'inline', padding: 0, marginLeft: 6 }} onClick={() => { set({ ask: o.elig }); log('INCREASE', `Raised to ${lakhS(o.elig)} without a co-applicant`, 'PASS'); setSheet(null); }}>Use {lakh(o.elig)}</span></p>}
+          {helps ? (
+            <Fragment>
+              <p className="lede">Above that, add an earning family member as co-applicant. Their income is added to yours.</p>
+              <div className="slider-card" style={{ marginTop: 0 }}>
+                <div className="sh"><span>Roughly how much do they earn a month?</span><b>{inr(earn)}</b></div>
+                <input className="range" type="range" min={10000} max={150000} step={1000} value={earn} onChange={(e) => setEarn(+e.target.value)} />
+                <div className="hint">You could reach about <b>{lakh(Y)}</b>, subject to verification.{Y >= o.ltvLoan ? ' That is the most the property value allows.' : ''}</div>
+              </div>
+              <button className="btn teal" onClick={() => { log('COAPP-ADD-INTENT', `Increase via co-applicant · estimate ${inr(earn)}/mo → about ${lakhS(Y)}`, 'PASS'); goAdd(); }}><Ic k="users" s={16} c="#fff" /> Add a co-applicant</button>
+              <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => setSheet(null)}>Not now</button>
+            </Fragment>
+          ) : (
+            <Fragment>
+              <p className="lede"><b>A co-applicant won&rsquo;t raise this amount.</b> The property value caps it: we can lend up to {ltvCap(o.price) * 100}% of {lakh(o.price)}, which is {lakh(o.ltvLoan)}. A bigger loan would need a bigger down payment, not more income.</p>
+              <button className="btn teal" onClick={() => { setSheet(null); goLock(); }}><Ic k="lock" s={16} c="#fff" /> Lock this offer</button>
+              <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => { log('COAPP-ADD-INTENT', 'Added anyway (no uplift possible, e.g. co-owner)', 'INFO'); goAdd(); }}>Add a co-applicant anyway</button>
+            </Fragment>
+          )}
+        </Sheet>
+      )}
+      {sheet === 'n1' && (
         <Sheet onClose={() => setSheet(null)}>
           <h3>Add an earning family member to reach about {lakh(Y)}</h3>
           <p className="lede">Your income caps this offer at {lakh(o.elig)}. A co-applicant&rsquo;s income is added to yours.</p>
@@ -2164,35 +2204,19 @@ function Offer({ go }) {
           <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => {
             log('COAPP-NUDGE-1', 'Declined', 'INFO');
             log('COAPP-NUDGE-2', `Shown · ${lakhS(Z)} and ${inr(emiY - emiE)}/mo EMI difference on the table`, 'INFO');
-            set({ nudge: { ...nudge, t1: true, t2: true } }); setSheet({ k: 'n2', from: sheet.from });
+            set({ nudge: { ...nudge, t1: true, t2: true } }); setSheet('n2');
           }}>No</button>
         </Sheet>
       )}
-      {sheet && sheet.k === 'n2' && (
+      {sheet === 'n2' && (
         <Sheet onClose={() => setSheet(null)}>
           <h3>You&rsquo;ll leave {lakh(Z)} on the table</h3>
           <p className="lede">With a co-applicant you could borrow about {lakh(Y)} instead of {lakh(o.elig)}. The EMI would be {inr(emiY)} a month, {inr(emiY - emiE)} more, from two incomes. Without one, the {lakh(Z)} comes from your own pocket.</p>
           <button className="btn teal" onClick={() => { log('COAPP-NUDGE-2', 'Accepted · adding a co-applicant', 'PASS'); goAdd(); }}>Add now</button>
           <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => {
-            log('COAPP-SKIP', `Skipped after two nudges · keeps ${lakhS(o.elig)}`, 'INFO');
+            log('COAPP-SKIP', `Skipped after two nudges · locks ${lakhS(o.elig)}`, 'INFO');
             set({ nudge: { ...nudge, t1: true, t2: true, skipped: true } }); setSheet(null); goLock();
           }}>Skip</button>
-        </Sheet>
-      )}
-      {sheet && sheet.k === 'ltv' && (
-        <Sheet onClose={() => setSheet(null)}>
-          <h3>A co-applicant won&rsquo;t raise this amount</h3>
-          <p className="lede">The property value caps it: we can lend up to {ltvCap(o.price) * 100}% of {lakh(o.price)}, which is {lakh(o.ltvLoan)}. A bigger loan would need a bigger down payment, not more income.</p>
-          <button className="btn teal" onClick={() => { setSheet(null); if (sheet.from === 'continue') goLock(); }}>{sheet.from === 'continue' ? 'Continue to lock' : 'Got it'}</button>
-          <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => goAdd()}>Add a co-applicant anyway</button>
-        </Sheet>
-      )}
-      {sheet && sheet.k === 'age' && (
-        <Sheet onClose={() => setSheet(null)}>
-          <h3>{sheet.yrs} years runs past age {p.ageLimit}</h3>
-          <p className="lede">You&rsquo;d be {ARJUN.age + sheet.yrs} when the loan ends. A younger earning co-applicant keeps the {sheet.yrs}-year tenure. Otherwise we cap it at {maxT} years.</p>
-          <button className="btn teal" onClick={() => { set({ tenure: sheet.yrs }); goAdd(`Your ${sheet.yrs}-year tenure runs past age ${p.ageLimit}; a younger earning co-applicant keeps it.`); }}>Add a younger earning co-applicant</button>
-          <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => { log('COAPP-AGE', `Tenure capped at ${maxT} yrs`, 'INFO'); setTen(maxT); setSheet(null); }}>Cap at {maxT} years</button>
         </Sheet>
       )}
     </div>
@@ -2257,7 +2281,13 @@ function Coapp({ go }) {
         </Fragment>}
 
         {view === 'mode' && <Fragment>
-          <div className="hub-intro">{first} needs a mobile OTP, PAN, Aadhaar, a selfie and bureau consent{occ.fin && f.countIncome ? ', plus bank data via Account Aggregator' : ''}.</div>
+          <div className="kv-title">What we&rsquo;ll need from {first}</div>
+          <div className="bens" style={{ marginBottom: 14 }}>
+            {coappDocs({ financial: occ.fin, countIncome: f.countIncome, occ: f.occ }).map((d, i) => (
+              <div className="ben" key={d}><span className={'tick' + (i >= COAPP_BASE_DOCS.length ? ' or' : '')}>{i >= COAPP_BASE_DOCS.length ? <Ic k="doc" s={11} /> : <Check s={11} />}</span>{d}</div>
+            ))}
+          </div>
+          <div className="hint" style={{ marginBottom: 12 }}>{occ.fin && f.countIncome ? `${f.occ}: income documents are added because ${first}'s income counts.` : `Non-financial: identity and bureau only, no income documents.`}</div>
           <div className="choice">
             <div className={'choice-card' + (mode === 'invite' ? ' sel' : '')} onClick={() => setMode('invite')}>
               <div className="cc-ic"><Ic k="link" s={20} /></div>
@@ -2271,7 +2301,7 @@ function Coapp({ go }) {
         {view === 'invite' && <Fragment>
           <div className="sms"><div className="sh"><b>UJJIVN · SMS to {maskMob(f.mobile)}</b><span>now</span></div>
             <p>{ARJUN.name} has added you as a co-applicant on home loan {DEAL.appId}. Verify in about 5 min: <a>ujjivansfb.in/co/K8f2</a> · valid 24 hrs · do not share.</p></div>
-          <KV rows={[['Link valid', '24 hours'], ['Reminder', 'After 24 hours'], ['RM call', 'After 72 hours'], ['What they do', `OTP consent, PAN, Aadhaar, selfie, bureau${occ.fin && f.countIncome ? ', AA' : ''}`]]} />
+          <KV rows={[['Link valid', '24 hours'], ['Reminder', 'After 24 hours'], ['RM call', 'After 72 hours'], ['What they do', coappDocs({ financial: occ.fin, countIncome: f.countIncome, occ: f.occ }).join(', ')]]} />
           <div className="info-note"><span className="ni"><Ic k="info" s={16} /></span><span>You can lock your offer now. We&rsquo;ll re-run it when {first} finishes.</span></div>
         </Fragment>}
       </div></div>
@@ -2281,11 +2311,13 @@ function Coapp({ go }) {
           const d = draft();
           if (mode === 'invite') { setView('invite'); return; }
           log('COAPP-ADD', `${d.first} (${d.rel}, ${d.financial ? 'financial' : 'non-financial'}) · Do it with me`, 'INFO');
+          log('COAPP-DOCS', `${d.first}: ${coappDocs(d).length} items triggered · ${d.financial && d.countIncome ? occOf(d.occ).docs.join(', ') : 'identity + bureau only'}`, 'INFO');
           set({ coappDraft: d }); go('coappKyc');
         }}>{mode === 'invite' ? 'Continue' : `Start ${first}'s KYC`} <Ic k="arrow" s={16} c="#fff" /></button>}
         {view === 'invite' && <button className="btn" onClick={() => {
           const d = { ...draft(), status: 'invited' };
           log('COAPP-ADD', `${d.first} (${d.rel}, ${d.financial ? 'financial' : 'non-financial'}) · Send invite`, 'INFO');
+          log('COAPP-DOCS', `${d.first}: ${coappDocs(d).length} items triggered · ${d.financial && d.countIncome ? occOf(d.occ).docs.join(', ') : 'identity + bureau only'}`, 'INFO');
           log('COAPP-INVITE-' + d.id.toUpperCase(), `Link sent to ${d.mobileMasked} · valid 24 h · reminder 24 h · RM call 72 h`, 'INFO');
           set({ coapps: [...(data.coapps || []), d], coappMust: false, coappReason: null });
           go('offer');
@@ -2320,6 +2352,37 @@ function CoConsent({ who, onClose, onDone }) {
   );
 }
 
+/* Income documents triggered by the co-applicant's occupation: AA items are fetched, the rest uploaded */
+function CoappDocsTask({ c, onClose, onDone }) {
+  const { log } = useJ();
+  const docs = occOf(c.occ).docs;
+  const [got, setGot] = useState([]);
+  const all = got.length === docs.length;
+  return (
+    <div className="sub">
+      <SubHead title="Income documents" sub={`${c.first} · ${c.occ}`} tag="DOCUMENTS" onClose={onClose} />
+      <div className="scroll"><div className="sub-body">
+        <div className="sub-lede"><div className="sl-ic"><Ic k="doc" s={24} c="#fff" /></div><h2>What {c.first}&rsquo;s income needs</h2><p>Based on {c.first}&rsquo;s occupation. Account Aggregator items are fetched with the consent just given; the rest are uploads.</p></div>
+        {docs.map((d) => {
+          const on = got.includes(d), fetch = /Account Aggregator|EPFO/.test(d);
+          return (
+            <div key={d} className={'doc-row' + (on ? ' done' : '')}>
+              <div className="di"><Ic k={on ? 'check' : fetch ? 'bank' : 'doc'} s={18} /></div>
+              <div className="dn"><b>{d}</b><span>{on ? (fetch ? 'Fetched · verified' : 'Uploaded · OCR read') : fetch ? 'Fetched with consent' : 'PDF or photo'}</span></div>
+              {!on && <button className="mini-btn" onClick={() => setGot([...got, d])}>{fetch ? 'Fetch' : 'Upload'}</button>}
+            </div>);
+        })}
+        <div className="center"><DemoChip onClick={() => setGot(docs)}>Add all {docs.length}</DemoChip></div>
+      </div></div>
+      <div className="sub-cta"><button className={'btn teal' + (all ? '' : ' off')} onClick={() => {
+        if (!all) return;
+        docs.forEach((d, i) => log(`COAPP-DOC-0${i + 1}`, `${c.first}: ${d}`, 'PASS'));
+        onDone(`${docs.length} documents received`);
+      }}>Submit documents</button></div>
+    </div>
+  );
+}
+
 function CoappKyc({ go }) {
   const { data, set, log } = useJ();
   const c = data.coappDraft || { ...COAPP_DEMO, id: 'c1', initials: 'KM', financial: true, countIncome: true, coOwner: false, mode: 'withMe' };
@@ -2336,6 +2399,7 @@ function CoappKyc({ go }) {
   if (open === 'aadhaar') return <AadhaarDL who={c} pre={pre} onClose={() => setOpen(null)} onDone={(v) => done('aadhaar', v)} />;
   if (open === 'face') return <Liveness who={c} pre={pre} onClose={() => setOpen(null)} onDone={(v) => done('face', v)} />;
   if (open === 'consents') return <ConsentsTask who={c} pre={pre} aa={aa} onClose={() => setOpen(null)} onDone={(v) => done('consents', v)} />;
+  if (open === 'docs') return <CoappDocsTask c={c} onClose={() => setOpen(null)} onDone={(v) => done('docs', v)} />;
 
   if (view === 'check') return (
     <div className="sub"><Fetching title={`Checking ${c.first}'s details`} sub={aa ? `Bureau · ${occOf(c.occ).lane}` : 'Bureau hard rules only'}
@@ -2359,21 +2423,23 @@ function CoappKyc({ go }) {
       line={`We've sent ${c.first} the reasons privately; they aren't shown here. You can add someone else or continue on your own.`} cta="Back to my offer" onDone={() => go('offer')} />;
   }
 
-  const n = ['consent', 'pan', 'aadhaar', 'face', 'consents'].filter((k) => st[k]).length;
+  const keys = ['consent', 'pan', 'aadhaar', 'face', 'consents', ...(aa ? ['docs'] : [])];
+  const n = keys.filter((k) => st[k]).length, total = keys.length;
   return (
     <div className="app">
       <FlowHeader title={`${c.first}'s KYC`} sub={`${c.rel} · ${c.financial ? 'financial' : 'non-financial'} · on this phone`} stepNo={`Stage 4 / ${STAGE_COUNT}`} pct={50} onBack={() => go('coapp')} />
       <div className="scroll"><div className="flow-body">
         <div className="hub-intro">Hand the phone to <b>{c.first}</b>. Every OTP goes to {c.first}&rsquo;s own mobile or Aadhaar-linked mobile, never to {ARJUN.first}&rsquo;s.</div>
-        <HubProgress done={n} total={5} />
+        <HubProgress done={n} total={total} />
         <Task icon="users" name="Consent" tag={`OTP to ${c.first}`} desc={`In ${c.first}'s name, confirmed on ${c.mobileMasked}.`} done={st.consent} onOpen={() => setOpen('consent')} />
         <Task icon="pan" name="PAN" desc="Checked with the Income Tax database." done={st.pan} locked={!st.consent} lockedText="Unlocks after consent." onOpen={() => setOpen('pan')} />
         <Task icon="aadhaar" name="Aadhaar e-KYC" tag="DigiLocker" desc={`OTP to ${c.first}'s Aadhaar-linked mobile.`} done={st.aadhaar} locked={!st.pan} lockedText="Unlocks after PAN." onOpen={() => setOpen('aadhaar')} />
         <Task icon="face" name="Live selfie" desc={`Matched to ${c.first}'s Aadhaar photo and checked against ${ARJUN.first}'s face.`} done={st.face} locked={!st.aadhaar} lockedText="Unlocks after Aadhaar." onOpen={() => setOpen('face')} />
         <Task icon="shield" name={aa ? 'Bureau & bank consent' : 'Bureau consent'} desc={aa ? 'Credit report and Account Aggregator, separately.' : 'Credit report only.'} done={st.consents} locked={!st.face} lockedText="Unlocks after the selfie." onOpen={() => setOpen('consents')} />
+        {aa && <Task icon="doc" name="Income documents" tag={c.occ} desc={occOf(c.occ).docs.join(' · ')} done={st.docs} locked={!st.consents} lockedText="Unlocks after consents." onOpen={() => setOpen('docs')} />}
         <div className="center" style={{ marginTop: 6 }}><DemoChip onClick={() => setFail(!fail)}>{fail ? `Demo: ${c.first} will fail a bureau rule (tap to undo)` : `Demo: make ${c.first} fail a bureau rule`}</DemoChip></div>
       </div></div>
-      <div className="cta-bar"><button className={'btn' + (n === 5 ? '' : ' off')} onClick={() => n === 5 && setView('check')}>{n === 5 ? `Check ${c.first}'s details` : 'Complete all five to continue'}</button></div>
+      <div className="cta-bar"><button className={'btn' + (n === total ? '' : ' off')} onClick={() => n === total && setView('check')}>{n === total ? `Check ${c.first}'s details` : `Complete all ${total} to continue`}</button></div>
     </div>
   );
 }

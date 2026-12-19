@@ -42,6 +42,8 @@ function Lock({ go }) {
   const [ack, setAck] = useState(false);
   const [pay, setPay] = useState('UPI');
   const [view, setView] = useState(data.feePaid ? 'paid' : 'form');
+  const [ageSheet, setAgeSheet] = useState(null);
+  const p = personaOf(data), maxT = maxTenureAlone(data);
   useEffect(() => {
     if (data.feePaid) return;
     if (!offerExists) log('FEE-RULE', 'No offer yet → no fee asked', 'INFO');
@@ -49,7 +51,12 @@ function Lock({ go }) {
   }, []);
   useEffect(() => { if (amt > o.elig) setAmt(o.elig); }, [o.elig]);
   const emi = emiFor(amt, TERMS.cardRate, ten * 12);
-  const tenures = [...new Set([...TENURE_OPTIONS, ten])].filter((y) => tenureOk(data, y) || y === ten).sort((a, b) => a - b);
+  const tenures = [...new Set([...TENURE_OPTIONS, ten])].sort((a, b) => a - b);
+  const pickTen = (y) => {
+    if (tenureOk(data, y)) { setTen(y); return; }
+    log('COAPP-AGE', `Age ${ARJUN.age} + ${y} yrs = ${ARJUN.age + y} > ${p.ageLimit} at maturity`, 'FLAG');
+    setAgeSheet(y);
+  };
 
   if (!offerExists) return (
     <div className="app">
@@ -89,8 +96,9 @@ function Lock({ go }) {
           <input className="range" type="range" min={500000} max={o.elig} step={10000} value={amt} onChange={(e) => setAmt(+e.target.value)} />
           <div className="hint">Up to {lakh(o.elig)}.</div>
           <div className="chips" style={{ marginTop: 10 }}>
-            {tenures.map((y) => <div key={y} className={'chip' + (ten === y ? ' on' : '')} onClick={() => setTen(y)}>{y} yrs<small>{inr(emiFor(amt, TERMS.cardRate, y * 12))}/mo</small></div>)}
+            {tenures.map((y) => <div key={y} className={'chip' + (ten === y ? ' on' : '')} onClick={() => pickTen(y)}>{y} yrs<small>{tenureOk(data, y) ? `${inr(emiFor(amt, TERMS.cardRate, y * 12))}/mo` : 'needs co-applicant'}</small></div>)}
           </div>
+          <div className="hint">{ten > maxT ? 'Kept by your younger earning co-applicant.' : `Up to ${maxT} years on your own (age ${p.ageLimit} at maturity).`}</div>
         </div>
         <div className="o2-terms" style={{ marginTop: 12 }}>
           <div className="o2-term"><div className="o2-tk">Rate</div><div className="o2-tv">{TERMS.cardRate}%</div><div className="o2-ts">floating</div></div>
@@ -110,6 +118,14 @@ function Lock({ go }) {
         </div>
       </div></div>
       <div className="cta-bar"><button className={'btn' + (ack ? '' : ' off')} onClick={() => ack && setView('paying')}>Pay {inr(fee.total)} &amp; lock <Ic k="lock" s={16} c="#fff" /></button></div>
+      {ageSheet && (
+        <Sheet onClose={() => setAgeSheet(null)}>
+          <h3>{ageSheet} years runs past age {p.ageLimit}</h3>
+          <p className="lede">You&rsquo;d be {ARJUN.age + ageSheet} when the loan ends. A younger earning co-applicant keeps the {ageSheet}-year tenure. Otherwise we cap it at {maxT} years.</p>
+          <button className="btn teal" onClick={() => { set({ tenure: ageSheet, coappReason: `Your ${ageSheet}-year tenure runs past age ${p.ageLimit}; a younger earning co-applicant keeps it.`, coappMust: false }); go('coapp'); }}>Add a younger earning co-applicant</button>
+          <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => { log('COAPP-AGE', `Tenure capped at ${maxT} yrs`, 'INFO'); setTen(maxT); setAgeSheet(null); }}>Cap at {maxT} years</button>
+        </Sheet>
+      )}
     </div>
   );
 }
@@ -127,7 +143,7 @@ function InPrinciple({ go }) {
   return (
     <div className="app">
       <div className="o2-hero">
-        <div className="o2-top"><div className="o2-back" onClick={() => go('lock')}><Ic k="back" s={15} c="#fff" /></div><div className="o2-eyebrow">IN-PRINCIPLE SANCTION</div><div style={{ width: 32 }} /></div>
+        <div className="o2-top"><div className="o2-back" onClick={() => go('lock')}><Ic k="back" s={15} c="#fff" /></div><div className="o2-eyebrow">OFFER LOCKED · IN-PRINCIPLE LETTER</div><div style={{ width: 32 }} /></div>
         <div className="o2-matched"><span className="o2-pulse" /> Issued on payment of the login fee · no human review needed</div>
         <div className="o2-approved">Congratulations {ARJUN.first}, you&rsquo;re approved for</div>
         <div className="o2-amount">{inr(amt)}</div>

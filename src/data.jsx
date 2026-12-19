@@ -68,12 +68,18 @@ const personaOf = (data) => PERSONAS[EMP_PERSONA[data.emp] || 'salaried'];
 
 /* Occupation → financial (income can count) or not, and the data lane we run for them */
 const OCCUPATIONS = [
-  { v: 'Salaried', fin: true, lane: 'AA + EPFO' }, { v: 'Cash salary', fin: true, lane: 'AA + employer letter' },
-  { v: 'Professional', fin: true, lane: 'GST + ITR' }, { v: 'Business owner', fin: true, lane: 'GST + ITR' },
-  { v: 'Informal', fin: true, lane: 'AA + field visit' }, { v: 'Working abroad', fin: true, lane: 'NRE/NRO via AA' },
-  { v: 'Pensioner', fin: true, lane: 'AA pension credits' }, { v: 'Homemaker', fin: false },
-  { v: 'Student', fin: false }, { v: 'Retired, no pension', fin: false },
+  { v: 'Salaried', fin: true, lane: 'AA + EPFO', docs: ['Bank statement via Account Aggregator (12 months)', 'EPFO / UAN', 'Last 3 salary slips'] },
+  { v: 'Cash salary', fin: true, lane: 'AA + employer letter', docs: ['Bank statement via Account Aggregator (12 months)', 'Employer letter with salary'] },
+  { v: 'Professional', fin: true, lane: 'GST + ITR', docs: ['ITR with computation (2 years)', 'GST returns (12 months)', 'Bank statement via Account Aggregator (12 months)', 'Professional registration'] },
+  { v: 'Business owner', fin: true, lane: 'GST + ITR', docs: ['ITR with computation (2 years)', 'GST returns (12 months)', 'Bank statement via Account Aggregator (12 months)', 'Business proof (Udyam / GST certificate)'] },
+  { v: 'Informal', fin: true, lane: 'AA + field visit', docs: ['Bank statement via Account Aggregator (12 months)', 'Income assessment at a field visit'] },
+  { v: 'Working abroad', fin: true, lane: 'NRE/NRO via AA', docs: ['NRE / NRO statement via Account Aggregator', 'Passport and visa', 'Overseas salary slips (3 months)'] },
+  { v: 'Pensioner', fin: true, lane: 'AA pension credits', docs: ['Pension credits via Account Aggregator', 'Pension payment order (PPO)'] },
+  { v: 'Homemaker', fin: false, docs: [] }, { v: 'Student', fin: false, docs: [] }, { v: 'Retired, no pension', fin: false, docs: [] },
 ];
+/* Every co-applicant gives these; financial ones add their occupation's documents (only when their income counts) */
+const COAPP_BASE_DOCS = ['Mobile OTP consent', 'PAN', 'Aadhaar via DigiLocker', 'Live selfie', 'Credit bureau consent'];
+const coappDocs = (c) => [...COAPP_BASE_DOCS, ...(c.financial && c.countIncome ? occOf(c.occ).docs : [])];
 const occOf = (v) => OCCUPATIONS.find((o) => o.v === v) || OCCUPATIONS[0];
 
 /* Non-financial co-applicant: bureau hard rules only */
@@ -115,9 +121,9 @@ const SCENARIOS = [
   { id: 'valLow', label: 'Valuation 88% of price → counter-offer (P-01)', desc: 'Valuer reports ₹22.0L. LTV re-computed on valuation, sanction becomes ₹19.8L and own contribution rises; Arjun accepts in-app.' },
   { id: 'sellerLoan', label: "Seller's house is mortgaged → split payout (P-10 / D-10)", desc: "Seller declares an SBI home loan. Foreclosure letter collected; disbursement pays the seller's lender first, balance to the seller." },
   { id: 'sellerQR', label: 'Seller misses link → valuer QR on site', desc: 'Seller link sits idle past 48 h. Valuer shows a geo-fenced QR at the visit; seller completes KYC on his own phone and originals are sighted.' },
-  { id: 'coappUplift', label: 'Bigger flat, income-limited → co-applicant raises the offer', desc: 'Price ₹45L, ask ₹36L. Arjun alone is capped by FOIR at about ₹33L. Arjun adds Kavya on the same phone ("Do it with me"); the re-run lifts the offer to about ₹36L.' },
+  { id: 'coappUplift', label: 'Bigger flat, income-limited → co-applicant raises the offer', desc: 'Price ₹45L, ask ₹36L. Arjun alone is capped by FOIR at about ₹33L. On the sanction page Arjun taps "Increase loan amount" and adds Kavya on the same phone ("Do it with me"), with Kavya's salary documents; the re-run lifts the offer to about ₹36L.' },
   { id: 'coappMandatory', label: 'Joint owner → co-applicant mandatory', desc: 'Lead says "Jointly with spouse", so the co-applicant step opens with no skip. Kavya gets an invite link; Arjun locks and pays while Kavya is pending, and the offer updates when Kavya finishes.' },
-  { id: 'coappSkip', label: 'Customer skips the co-applicant', desc: 'Price ₹45L, income-limited. Arjun tries to raise the amount → touch 1 → No → touch 2 → Skip → locks the lower offer and pays.' },
+  { id: 'coappSkip', label: 'Customer skips the co-applicant', desc: 'Price ₹45L, income-limited. Arjun taps "Lock this offer" → touch 1 → No → touch 2 → Skip → locks the lower offer and pays.' },
 ];
 
 const STAGES = [
