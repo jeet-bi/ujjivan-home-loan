@@ -92,7 +92,11 @@ const COAPP_NFB = [
 ];
 
 /* Mandatory co-applicant: returns a one-line reason, or null */
-const activeCoapps = (data) => (data.coapps || []).filter((c) => c.status !== 'failed' && c.status !== 'removed');
+const activeCoapps = (data) => (data.coapps || []).filter((c) => !['failed', 'removed', 'deleted'].includes(c.status));
+/* Removed by the applicant but kept on file (documents, checks) so they can be added back in one tap; latest first */
+const removedCoapps = (data) => (data.coapps || []).filter((c) => c.status === 'removed').sort((a, b) => (b.removedAt || 0) - (a.removedAt || 0));
+/* Adding someone new deletes the removed ones for good */
+const purgeRemoved = (coapps) => (coapps || []).map((c) => (c.status === 'removed' ? { ...c, status: 'deleted' } : c));
 function mandatoryReason(data) {
   const p = personaOf(data);
   if (data.owners && data.owners !== 'Just me') return "You'll own the home jointly, and every co-owner must be a co-applicant.";

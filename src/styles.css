@@ -183,7 +183,6 @@ button { font-family: inherit; }
 .btn.compact { width: auto; padding: 14px 22px; }
 .btn.ghost { background: #fff; color: var(--ink2); border: 1.5px solid var(--border); box-shadow: none; }
 .btn.danger { background: #c2410c; box-shadow: none; }
-.link-btn.rm-btn { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 12px; color: var(--faint); font-weight: 700; }
 .alt-kyc { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
 .alt-kyc .ak-lab { font-size: 11.5px; color: var(--faint); font-weight: 700; margin-bottom: 4px; }
 .alt-kyc button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 10px 2px; background: none; border: 0; border-bottom: 1px solid var(--border); cursor: pointer; text-align: left; font: inherit; color: var(--ink); }
@@ -535,3 +534,34 @@ button { font-family: inherit; }
 .fee-card .fee-sub { font-size: 12.5px; color: var(--muted); }
 .pay-strip { display: flex; justify-content: space-between; align-items: center; background: var(--tl); border: 1.5px solid var(--tb); border-radius: 14px; padding: 13px 15px; margin-bottom: 4px; font-size: 13px; color: var(--td); }
 .pay-strip b { font-family: 'Nunito', sans-serif; font-size: 20px; font-weight: 900; color: var(--td); }
+
+/* Who's on this loan */
+.crew { background: #fff; border: 1.5px solid var(--border); border-radius: 16px; overflow: hidden; margin-bottom: 12px; }
+.crew-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; width: 100%; background: none; border: 0; border-top: 1px solid var(--border); font: inherit; text-align: left; color: inherit; }
+.crew > .crew-row:first-child, .crew > .crew-item:first-child .crew-row { border-top: 0; }
+.crew-row.tap { cursor: pointer; transition: background .15s; }
+.crew-row.tap:hover { background: #F6FAF9; }
+.crew-av { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-family: 'Nunito', sans-serif; font-weight: 800; font-size: 13px; background: linear-gradient(135deg, var(--t), var(--td)); flex-shrink: 0; }
+.crew-av.or { background: linear-gradient(135deg, var(--o), var(--od)); }
+.crew-av.lg { width: 48px; height: 48px; font-size: 16px; }
+.crew-pn { flex: 1; min-width: 0; display: block; }
+.crew-pn b { display: block; font-family: 'Nunito', sans-serif; font-size: 14px; color: var(--ink); }
+.crew-pn span { display: block; font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+.crew-chev { color: var(--faint); display: grid; place-items: center; margin-left: -4px; }
+.crew-sub { padding: 0 14px 12px 64px; }
+.crew-add { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; background: #fff; border: 0; border-top: 1px dashed var(--tb); cursor: pointer; font: inherit; text-align: left; }
+.crew-add:hover { background: var(--tl); }
+.crew-add .crew-pn b { color: var(--t); }
+.crew-plus { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; border: 1.5px dashed var(--t); color: var(--t); flex-shrink: 0; }
+.crew-foot { padding: 9px 14px; font-size: 11.5px; color: var(--faint); background: #F6FAF9; border-top: 1px solid var(--border); }
+.crew-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.btn.ghost.danger-ghost { color: #c2410c; border-color: #F3C9B5; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.back-card { margin-bottom: 10px; }
+.back-card.off { opacity: .5; cursor: default; }
+.back-tag { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 10.5px; font-weight: 800; color: var(--okd); background: var(--okl); padding: 2px 7px; border-radius: 6px; }
+.back-tag.or { color: var(--od); background: var(--ol); }
+.pill-btn { font-size: 12px; font-weight: 800; color: #fff; background: var(--t); padding: 7px 12px; border-radius: 999px; flex-shrink: 0; }
+.back-card.off .pill-btn { background: var(--faint); }
+.or-div { display: flex; align-items: center; gap: 10px; margin: 16px 0; color: var(--faint); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+.or-div::before, .or-div::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.lede-p { font-size: 13.5px; color: var(--ink2); line-height: 1.5; margin: 0 0 14px; }

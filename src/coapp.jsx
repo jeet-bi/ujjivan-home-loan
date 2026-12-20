@@ -18,14 +18,45 @@ function coappRuleLogs(c, log, fail) {
   occOf(c.occ).docs.forEach((d, i) => log(`COAPP-DOC-0${i + 1}`, `${c.first}: ${d}`, 'PASS'));
 }
 
-/* Co-applicants on file, with live invite status, plus add and remove (offer page and locked letter).
-   Removing is honest about what happens to the amount; a co-owner can't be removed while the home is joint. */
-function CoappList({ go, canAdd = true, canRemove = true }) {
+/* Status label for a co-applicant */
+const coStatus = (c) => (c.status === 'done' ? 'Verified' : c.status === 'manual' ? 'In review' : c.status === 'progress' ? 'In progress' : 'Invited');
+const coMeta = (c) => `${c.rel} · ${!c.financial ? 'non-financial' : c.countIncome ? 'income counts' : 'income not counted'}`;
+
+/* What removing c does to the amount (offer before the lock, locked amount after) */
+function removalImpact(sc, data, c) {
+  const ten = data.locked ? data.locked.tenure : data.tenure || DEAL.tenureYrs;
+  const without = { ...data, coapps: data.coapps.map((x) => (x.id === c.id ? { ...x, status: 'removed' } : x)) };
+  const now = offerFor(sc, coIncomeOf(data), ten).elig, after = offerFor(sc, coIncomeOf(without), ten).elig;
+  const cur = data.locked ? data.locked.amount : Math.min(data.ask || dealBase(sc).ask, now);
+  return { cur, after: Math.min(cur, after) };
+}
+
+/* Read-only roster: the applicant plus co-applicants (used in sheets and the re-run check) */
+function Roster({ list, note }) {
+  return (
+    <div className="crew">
+      <div className="crew-row me"><div className="crew-av">{ARJUN.initials}</div>
+        <div className="crew-pn"><b>{ARJUN.name}</b><span>Applicant · you</span></div><span className="tk-tag">You</span></div>
+      {list.map((c) => (
+        <div className="crew-row" key={c.id}><div className="crew-av or">{c.initials}</div>
+          <div className="crew-pn"><b>{c.name}</b><span>{coMeta(c)}</span></div>
+          <span className={'tk-tag' + (c.status === 'done' ? '' : ' or')}>{coStatus(c)}</span></div>
+      ))}
+      {note && <div className="crew-foot">{note}</div>}
+    </div>
+  );
+}
+
+/* "Who's on this loan": everyone in one card. Tap a co-applicant for details and remove (two-step);
+   a dashed row adds one. Used on the in-principle sanction page and the locked letter. */
+function CoappList({ go, canAdd = true }) {
   const { sc, data, set, log } = useJ();
-  const [rm, setRm] = useState(null);
+  const [open, setOpen] = useState(null);   // co-applicant id in the details sheet
+  const [confirm, setConfirm] = useState(false);
   const cos = activeCoapps(data);
-  if (!cos.length && !canAdd) return null;
+  const removed = removedCoapps(data);
   const joint = data.owners && data.owners !== 'Just me';
+  const slots = MAX_COAPPS - cos.length;
   const advance = (c) => {
     const next = c.status === 'invited' ? 'progress' : 'done';
     const coapps = data.coapps.map((x) => (x.id === c.id ? { ...x, status: next } : x));
@@ -35,73 +66,92 @@ function CoappList({ go, canAdd = true, canRemove = true }) {
     set({ coapps, rerunWith: c.first });
     go('rerun');
   };
-  /* What removing c does to the amount */
-  const impact = (c) => {
-    const ten = data.locked ? data.locked.tenure : data.tenure || DEAL.tenureYrs;
-    const without = { ...data, coapps: data.coapps.map((x) => (x.id === c.id ? { ...x, status: 'removed' } : x)) };
-    const now = offerFor(sc, coIncomeOf(data), ten).elig, after = offerFor(sc, coIncomeOf(without), ten).elig;
-    const cur = data.locked ? data.locked.amount : Math.min(data.ask || dealBase(sc).ask, now);
-    return { cur, after: Math.min(cur, after), coapps: without.coapps };
-  };
+  const close = () => { setOpen(null); setConfirm(false); };
   const doRemove = (c) => {
-    const { cur, after, coapps } = impact(c);
-    const patch = { coapps };
+    const { cur, after } = removalImpact(sc, data, c);
+    const patch = { coapps: data.coapps.map((x) => (x.id === c.id ? { ...x, status: 'removed', prevStatus: c.status, removedAt: Date.now(), lockedBefore: data.locked ? data.locked.amount : null } : x)) };
     if (data.locked && after < cur) patch.locked = { ...data.locked, amount: after };
     if (data.eligNow) patch.eligNow = null;
     set(patch);
-    log('COAPP-REMOVE-' + c.id.toUpperCase(), `${c.first} removed by applicant${c.status === 'invited' || c.status === 'progress' ? ' · invite link cancelled' : ''}${after < cur ? ` · amount ${lakhS(cur)} → ${lakhS(after)}` : ' · amount unchanged'}`, after < cur ? 'FLAG' : 'INFO');
-    setRm(null);
+    log('COAPP-REMOVE-' + c.id.toUpperCase(), `${c.first} removed by applicant${c.status === 'invited' || c.status === 'progress' ? ' · invite link cancelled' : ''}${after < cur ? ` · amount ${lakhS(cur)} → ${lakhS(after)}` : ' · amount unchanged'} · details kept for one-tap add-back`, after < cur ? 'FLAG' : 'INFO');
+    close();
   };
   const steps = ['invited', 'progress', 'done'];
-  const rc = rm && cos.find((c) => c.id === rm);
-  const ri = rc && impact(rc);
+  const oc = open && cos.find((c) => c.id === open);
+  const oi = oc && removalImpact(sc, data, oc);
+  const pending = oc && (oc.status === 'invited' || oc.status === 'progress');
+  const locksIn = oc && oc.coOwner && joint;
   return (
     <Fragment>
-      <div className="o2-sec">Co-applicants on your file</div>
-      {!cos.length && <div className="hint" style={{ marginTop: -2, marginBottom: 8 }}>None yet. Optional: add a family member to share the loan or to raise the amount.</div>}
-      {cos.map((c) => (
-        <Fragment key={c.id}>
-          <div className="person" style={{ alignItems: 'flex-start' }}>
-            <div className="av or">{c.initials}</div>
-            <div className="pn"><b>{c.name}</b>
-              <span>{c.rel} · {!c.financial ? 'non-financial' : c.countIncome ? 'income counts' : 'income not counted'} · {c.mode === 'invite' ? 'invite link' : 'done with you'}</span>
-              {c.mode === 'invite' && c.status !== 'done' && c.status !== 'manual' && (
-                <div className="status-steps">
+      <div className="o2-sec">Who&rsquo;s on this loan</div>
+      <div className="crew">
+        <div className="crew-row me"><div className="crew-av">{ARJUN.initials}</div>
+          <div className="crew-pn"><b>{ARJUN.name}</b><span>Applicant · you</span></div><span className="tk-tag">You</span></div>
+        {cos.map((c) => (
+          <div className="crew-item" key={c.id}>
+            <button className="crew-row tap" onClick={() => setOpen(c.id)} aria-label={`${c.name}: details and remove`}>
+              <div className="crew-av or">{c.initials}</div>
+              <div className="crew-pn"><b>{c.name}</b><span>{coMeta(c)} · {c.mode === 'invite' ? 'invite link' : 'done with you'}</span></div>
+              <span className={'tk-tag' + (c.status === 'done' ? '' : ' or')}>{coStatus(c)}</span>
+              <span className="crew-chev"><Ic k="chev" s={16} /></span>
+            </button>
+            {c.mode === 'invite' && (c.status === 'invited' || c.status === 'progress') && (
+              <div className="crew-sub">
+                <div className="status-steps" style={{ margin: '0 0 8px' }}>
                   {['Invited', 'In progress', 'Done'].map((l, i) => {
                     const k = steps.indexOf(c.status);
                     return <div key={l} className={i < k ? 'on' : i === k ? 'cur' : ''}><i />{l}</div>;
                   })}
                 </div>
-              )}
-              {canRemove && (c.coOwner && joint
-                ? <div className="hint" style={{ marginTop: 4 }}>Co-owner · stays on the loan</div>
-                : <button className="link-btn rm-btn" onClick={() => setRm(c.id)}><Ic k="close" s={12} /> Remove</button>)}
-            </div>
-            <span className={'tk-tag' + (c.status === 'done' ? '' : ' or')}>{c.status === 'done' ? 'Verified' : c.status === 'manual' ? 'In review' : c.status === 'progress' ? 'In progress' : 'Invited'}</span>
+                <div className="center"><DemoChip onClick={() => advance(c)}>{c.status === 'invited' ? `Simulate: ${c.first} opens the link` : `Simulate: ${c.first} finishes KYC`}</DemoChip></div>
+              </div>
+            )}
           </div>
-          {c.mode === 'invite' && (c.status === 'invited' || c.status === 'progress') && (
-            <div className="center" style={{ marginTop: -4, marginBottom: 10 }}>
-              <DemoChip onClick={() => advance(c)}>{c.status === 'invited' ? `Simulate: ${c.first} opens the link` : `Simulate: ${c.first} finishes KYC`}</DemoChip>
-            </div>
-          )}
-        </Fragment>
-      ))}
-      {canAdd && (cos.length < MAX_COAPPS
-        ? <button className="link-btn" onClick={() => { set({ coappReason: null, coappMust: false }); go('coapp'); }}><Ic k="users" s={14} /> {cos.length ? 'Add another co-applicant' : 'Add a co-applicant'}</button>
-        : <div className="hint">Up to two co-applicants online. Remove one to add someone else.</div>)}
+        ))}
+        {canAdd && slots > 0 && (
+          <button className="crew-add" onClick={() => { set({ coappReason: null, coappMust: false }); go('coapp'); }}>
+            <span className="crew-plus"><Ic k="users" s={16} /></span>
+            <span className="crew-pn"><b>{cos.length ? 'Add another co-applicant' : 'Add a co-applicant'}</b>
+              <span>{removed.length ? `Add ${removed[0].first} back in one tap, or someone new` : `Optional · up to ${MAX_COAPPS} · share the loan or raise the amount`}</span></span>
+            <span className="crew-chev"><Ic k="chev" s={16} /></span>
+          </button>
+        )}
+        <div className="crew-foot">{canAdd && slots <= 0 ? `That’s the maximum of ${MAX_COAPPS}. Remove one to add someone else.` : cos.length ? 'Tap a person to see details or remove them.' : 'Just you for now.'}</div>
+      </div>
 
-      {rc && (
-        <Sheet onClose={() => setRm(null)}>
-          <h3>Remove {rc.first}?</h3>
-          <p className="lede">
-            {rc.status === 'invited' || rc.status === 'progress' ? `${rc.first}'s invite link will stop working and anything they've shared so far is discarded. ` : `${rc.first} comes off your application and their documents are no longer used. `}
-            {ri.after < ri.cur
-              ? <Fragment>Your {data.locked ? 'locked amount' : 'offer'} counts {rc.first}&rsquo;s income, so it drops from <b>{lakh(ri.cur)}</b> to <b>{lakh(ri.after)}</b>.</Fragment>
-              : <Fragment>Your {data.locked ? 'locked amount' : 'offer'} stays at <b>{lakh(ri.cur)}</b>.</Fragment>}
-          </p>
-          {data.locked && <div className="hint" style={{ marginBottom: 12 }}>No second login fee. You can add someone else until sanction.</div>}
-          <button className="btn danger" onClick={() => doRemove(rc)}>Remove {rc.first}</button>
-          <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => setRm(null)}>Keep {rc.first}</button>
+      {oc && (
+        <Sheet onClose={close}>
+          {!confirm ? (
+            <Fragment>
+              <div className="crew-head"><div className="crew-av or lg">{oc.initials}</div><div><h3 style={{ margin: 0 }}>{oc.name}</h3><div className="hint" style={{ marginTop: 2 }}>{oc.rel} · co-applicant</div></div></div>
+              <KV rows={[
+                ['Status', <span className={oc.status === 'done' ? 'ok' : ''}>{coStatus(oc)}</span>],
+                ['Role', oc.financial ? 'Financial co-applicant' : 'Non-financial co-applicant'],
+                ['Income', oc.financial && oc.countIncome ? `${inr(oc.net)} / month, counted` : 'Not counted'],
+                ['Effect on your amount', oi.after < oi.cur ? <span className="ok">+{lakh(oi.cur - oi.after)}</span> : 'No change'],
+                ['KYC', oc.mode === 'invite' ? 'On their own phone (invite link)' : 'Done with you on this phone']]} />
+              {locksIn
+                ? <div className="info-note"><span className="ni"><Ic k="lock" s={16} /></span><span>{oc.first} co-owns the home, so {oc.first} must stay on the loan.</span></div>
+                : <button className="btn ghost danger-ghost" onClick={() => setConfirm(true)}><Ic k="close" s={14} /> Remove {oc.first} from this loan</button>}
+              <button className="btn" style={{ marginTop: 10 }} onClick={close}>Done</button>
+            </Fragment>
+          ) : (
+            <Fragment>
+              <h3>Remove {oc.first}?</h3>
+              <p className="lede">
+                {pending ? `${oc.first}’s invite link stops working and anything shared so far is set aside. ` : `${oc.first} comes off your application. `}
+                {oi.after < oi.cur
+                  ? <Fragment>Your {data.locked ? 'locked amount' : 'offer'} counts {oc.first}&rsquo;s income, so it drops from <b>{lakh(oi.cur)}</b> to <b>{lakh(oi.after)}</b>.</Fragment>
+                  : <Fragment>Your {data.locked ? 'locked amount' : 'offer'} stays at <b>{lakh(oi.cur)}</b>.</Fragment>}
+              </p>
+              <div className="kv-title">On the loan after this</div>
+              <Roster list={cos.filter((c) => c.id !== oc.id)} />
+              <div className="info-note ok" style={{ marginBottom: 14 }}><span className="ni"><Check s={14} /></span>
+                <span>Changed your mind later? Add {oc.first} back from &ldquo;Add a co-applicant&rdquo;{oc.status === 'done' ? ' with no new documents or checks' : ''}.{data.locked ? ' No second login fee.' : ''}</span></div>
+              <button className="btn danger" onClick={() => doRemove(oc)}>Yes, remove {oc.first}</button>
+              <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => setConfirm(false)}>Keep {oc.first}</button>
+            </Fragment>
+          )}
         </Sheet>
       )}
     </Fragment>
@@ -181,7 +231,7 @@ function Offer({ go }) {
             <div className="hint">You were 10 points short of Grade A (8.50%). Paying off the personal loan early would help at your next rate review.</div>
           </div>
         </details>
-        <CoappList go={go} canAdd={canAdd} />
+        <CoappList go={go} />
         <div className="o2-sec">Next: we check the house and the seller</div>
         <div className="bens">
           {[['Lock your offer', `A one-time login fee of ${inr(TERMS.loginFee.total)} reserves it for ${TERMS.offerValidDays} days`],
@@ -261,12 +311,16 @@ function Offer({ go }) {
 
 /* Pick the co-applicant, then how they do KYC */
 function Coapp({ go }) {
-  const { data, set, log } = useJ();
+  const { sc, data, set, log } = useJ();
   const p = personaOf(data);
   const cos = activeCoapps(data);
   const must = !!data.coappMust && cos.length === 0;
   const coOwnerPending = data.owners && data.owners !== 'Just me' && !cos.some((c) => c.coOwner);
-  const [view, setView] = useState('who');
+  const removed = removedCoapps(data);
+  const slots = MAX_COAPPS - cos.length;
+  const [view, setView] = useState(removed.length && !must ? 'pick' : 'who');
+  const [fresh, setFresh] = useState(false);   // chose "someone new" while removed ones are on file
+  const [sheet, setSheet] = useState(null);    // { back: id } | 'fresh'
   const [mode, setMode] = useState('withMe');
   const [f, setF] = useState({ rel: coOwnerPending ? 'Spouse' : '', occ: '', name: '', mobile: '', net: data.coappEst ? String(data.coappEst) : '', countIncome: true });
   const occ = occOf(f.occ);
@@ -285,13 +339,49 @@ function Coapp({ go }) {
     };
   };
   const home = data.locked ? 'ips' : 'offer';
-  const back = view === 'who' ? (must ? undefined : () => go(home)) : () => setView(view === 'invite' ? 'mode' : 'who');
+  const purgeNote = () => removed.forEach((r) => log('COAPP-PURGE-' + r.id.toUpperCase(), `${r.first}: saved details deleted for good (someone new added)`, 'INFO'));
+  /* One-tap add-back: reuses documents and the earlier check, so no new collection and no BRE re-run */
+  const restore = (r) => {
+    const reuse = r.prevStatus === 'done';
+    const status = reuse ? 'done' : r.prevStatus === 'manual' ? 'manual' : 'invited';
+    const patch = { coapps: data.coapps.map((x) => (x.id === r.id ? { ...x, status, removedAt: null } : x)), coappMust: false, coappReason: null };
+    if (data.locked && reuse && r.lockedBefore && r.lockedBefore > data.locked.amount) patch.locked = { ...data.locked, amount: r.lockedBefore };
+    set(patch);
+    log('COAPP-RESTORE-' + r.id.toUpperCase(), reuse ? `${r.first} added back · verified documents and earlier result reused · no re-check` : `${r.first} added back · new invite link sent to ${r.mobileMasked}`, 'PASS');
+    go(home);
+  };
+  const back = view === 'pick' ? () => go(home)
+    : view === 'who' ? (must ? undefined : removed.length ? () => { setFresh(false); setView('pick'); } : () => go(home)) : () => setView(view === 'invite' ? 'mode' : 'who');
   return (
     <div className="app">
-      <FlowHeader title={view === 'who' ? 'Add a co-applicant' : view === 'mode' ? `How will ${first} do KYC?` : `Invite ${first}`}
+      <FlowHeader title={view === 'pick' || view === 'who' ? 'Add a co-applicant' : view === 'mode' ? `How will ${first} do KYC?` : `Invite ${first}`}
         sub={must ? 'Required for this loan' : 'Optional · up to two'} stepNo={`Stage 4 / ${STAGE_COUNT}`} pct={48} onBack={back} />
       <div className="scroll"><div className="flow-body">
+        {view === 'pick' && <Fragment>
+          <div className="kv-title" style={{ marginTop: 0 }}>Add back</div>
+          <div className="hint" style={{ marginTop: -4, marginBottom: 10 }}>You removed {removed.length > 1 ? 'these people' : removed[0].first} earlier. Their details are still on file.</div>
+          {removed.map((r, i) => {
+            const reuse = r.prevStatus === 'done';
+            const full = i >= slots;
+            return (
+              <div className={'choice-card back-card' + (full ? ' off' : '')} key={r.id} onClick={() => !full && setSheet({ back: r.id })}>
+                <div className="crew-av or">{r.initials}</div>
+                <div className="cc-body"><div className="cc-t">{r.name}</div>
+                  <div className="cc-d">{coMeta(r)}</div>
+                  <div className={'back-tag' + (reuse ? '' : ' or')}>{reuse ? <Fragment><Check s={10} /> Verified · nothing new needed</Fragment> : 'Was invited · we’ll send a new link'}</div></div>
+                <span className="pill-btn">{full ? 'No slot' : 'Add back'}</span>
+              </div>
+            );
+          })}
+          <div className="or-div"><span>or</span></div>
+          <div className="choice-card" onClick={() => setSheet('fresh')}>
+            <div className="cc-ic"><Ic k="users" s={20} /></div>
+            <div className="cc-body"><div className="cc-t">Someone new</div><div className="cc-d">Enter their details. They&rsquo;ll do KYC and share documents from the start.</div></div>
+            <Ic k="chev" s={16} />
+          </div>
+        </Fragment>}
         {view === 'who' && <Fragment>
+          {fresh && <div className="info-note warn" style={{ marginBottom: 14 }}><span className="ni"><Ic k="info" s={16} /></span><span>Adding this person deletes {removed.map((r) => r.first).join(' and ')}&rsquo;s saved details for good.</span></div>}
           {must
             ? <div className="info-note warn" style={{ marginBottom: 14 }}><span className="ni"><Ic k="alert" s={16} /></span><span><b>Required.</b> {data.coappReason}</span></div>
             : data.coappReason && <div className="info-note" style={{ marginBottom: 14 }}><span className="ni"><Ic k="info" s={16} /></span><span>{data.coappReason}</span></div>}
@@ -342,24 +432,53 @@ function Coapp({ go }) {
           <div className="info-note"><span className="ni"><Ic k="info" s={16} /></span><span>{data.locked ? `Your locked offer stays as it is. We’ll re-run it when ${first} finishes.` : `You can lock your offer now. We’ll re-run it when ${first} finishes.`}</span></div>
         </Fragment>}
       </div></div>
-      <div className="cta-bar">
+      {view !== 'pick' && <div className="cta-bar">
         {view === 'who' && <button className={'btn' + (ok ? '' : ' off')} onClick={() => ok && setView('mode')}>Continue <Ic k="arrow" s={16} c="#fff" /></button>}
         {view === 'mode' && <button className="btn" onClick={() => {
           const d = draft();
           if (mode === 'invite') { setView('invite'); return; }
           log('COAPP-ADD', `${d.first} (${d.rel}, ${d.financial ? 'financial' : 'non-financial'}) · Do it with me`, 'INFO');
           log('COAPP-DOCS', `${d.first}: ${coappDocs(d).length} items triggered · ${d.financial && d.countIncome ? occOf(d.occ).docs.join(', ') : 'identity + bureau only'}`, 'INFO');
-          set({ coappDraft: d }); go('coappKyc');
+          set({ coappDraft: d, coappPurge: fresh }); go('coappKyc');
         }}>{mode === 'invite' ? 'Continue' : `Start ${first}'s KYC`} <Ic k="arrow" s={16} c="#fff" /></button>}
         {view === 'invite' && <button className="btn" onClick={() => {
           const d = { ...draft(), status: 'invited' };
           log('COAPP-ADD', `${d.first} (${d.rel}, ${d.financial ? 'financial' : 'non-financial'}) · Send invite`, 'INFO');
           log('COAPP-DOCS', `${d.first}: ${coappDocs(d).length} items triggered · ${d.financial && d.countIncome ? occOf(d.occ).docs.join(', ') : 'identity + bureau only'}`, 'INFO');
           log('COAPP-INVITE-' + d.id.toUpperCase(), `Link sent to ${d.mobileMasked} · valid 24 h · reminder 24 h · RM call 72 h`, 'INFO');
-          set({ coapps: [...(data.coapps || []), d], coappMust: false, coappReason: null });
+          if (fresh) purgeNote();
+          set({ coapps: [...(fresh ? purgeRemoved(data.coapps) : data.coapps || []), d], coappMust: false, coappReason: null });
           go(home);
         }}><Ic k="sms" s={16} c="#fff" /> Send invite</button>}
-      </div>
+      </div>}
+      {sheet && sheet.back && (() => {
+        const r = removed.find((x) => x.id === sheet.back);
+        const reuse = r.prevStatus === 'done';
+        const ten = data.locked ? data.locked.tenure : data.tenure || DEAL.tenureYrs;
+        const withR = { ...data, coapps: data.coapps.map((x) => (x.id === r.id ? { ...x, status: reuse ? 'done' : 'invited' } : x)) };
+        const cur = data.locked ? data.locked.amount : Math.min(data.ask || dealBase(sc).ask, offerFor(sc, coIncomeOf(data), ten).elig);
+        const after = data.locked ? Math.max(cur, reuse && r.lockedBefore ? r.lockedBefore : cur) : Math.min(data.ask || dealBase(sc).ask, offerFor(sc, coIncomeOf(withR), ten).elig);
+        return (
+          <Sheet onClose={() => setSheet(null)}>
+            <h3>Add {r.first} back?</h3>
+            <p className="lede">{reuse
+              ? <Fragment>We&rsquo;ll reuse {r.first}&rsquo;s verified documents and earlier check. Nothing new to collect. {after > cur ? <Fragment>Your {data.locked ? 'locked amount' : 'offer'} goes back to <b>{lakh(after)}</b>.</Fragment> : <Fragment>Your {data.locked ? 'locked amount' : 'offer'} stays at <b>{lakh(cur)}</b>.</Fragment>}</Fragment>
+              : <Fragment>We&rsquo;ll send {r.first} a new link on {r.mobileMasked}. Your offer updates once {r.first} finishes KYC.</Fragment>}</p>
+            <div className="kv-title">On the loan after this</div>
+            <Roster list={[...cos, { ...r, status: reuse ? 'done' : r.prevStatus === 'manual' ? 'manual' : 'invited' }]} />
+            <button className="btn teal" onClick={() => restore(r)}>Yes, add {r.first} back</button>
+            <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => setSheet(null)}>Cancel</button>
+          </Sheet>
+        );
+      })()}
+      {sheet === 'fresh' && (
+        <Sheet onClose={() => setSheet(null)}>
+          <h3>Start with someone new?</h3>
+          <p className="lede">When you add the new person, {removed.map((r) => r.first).join(' and ')}&rsquo;s saved details and documents are <b>deleted for good</b>. To add {removed.length > 1 ? 'them' : removed[0].first} later, they&rsquo;d do KYC again from the start.</p>
+          <button className="btn" onClick={() => { setFresh(true); setSheet(null); setView('who'); }}>Continue with someone new</button>
+          {slots > 0 && <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => setSheet({ back: removed[0].id })}>Add {removed[0].first} back instead</button>}
+        </Sheet>
+      )}
     </div>
   );
 }
@@ -447,7 +566,9 @@ function CoappKyc({ go }) {
         coappRuleLogs(c, log, fail);
         const o = fail ? (c.coOwner ? 'MANUAL' : 'FAIL') : 'PASS';
         log('COAPP-RESULT', o === 'PASS' ? `${c.first} added` : o === 'MANUAL' ? `${c.first} is a co-owner → credit review, not removed` : `${c.first} could not be added · reasons sent to ${c.first} only`, o);
-        set({ coapps: [...(data.coapps || []).filter((x) => x.id !== c.id), { ...c, status: o === 'PASS' ? 'done' : o === 'MANUAL' ? 'manual' : 'failed' }], coappDraft: null, coappMust: false, coappReason: null, rerunWith: c.first });
+        if (data.coappPurge) removedCoapps(data).forEach((r) => log('COAPP-PURGE-' + r.id.toUpperCase(), `${r.first}: saved details deleted for good (someone new added)`, 'INFO'));
+        const base = data.coappPurge ? purgeRemoved(data.coapps) : data.coapps || [];
+        set({ coappPurge: false, coapps: [...base.filter((x) => x.id !== c.id), { ...c, status: o === 'PASS' ? 'done' : o === 'MANUAL' ? 'manual' : 'failed' }], coappDraft: null, coappMust: false, coappReason: null, rerunWith: c.first });
         setOut(o); setView('res');
       }} /></div>
   );
@@ -485,6 +606,26 @@ function CoappKyc({ go }) {
 function Rerun({ go }) {
   const { sc, data, set, log } = useJ();
   const name = data.rerunWith || (activeCoapps(data)[0] || {}).first || 'your co-applicant';
+  const [ok, setOk] = useState(false);
+  const cos = activeCoapps(data), removed = removedCoapps(data);
+  const home = data.locked ? 'ips' : 'offer';
+  /* Check-before-BRE: the applicant confirms who is on the loan before the offer is re-run */
+  if (!ok) return (
+    <div className="app">
+      <FlowHeader title="Check who’s on this loan" sub="Before we re-run your offer" stepNo={`Stage 4 / ${STAGE_COUNT}`} pct={50} onBack={() => go(home)} />
+      <div className="scroll"><div className="flow-body">
+        <p className="lede-p">{name} is verified. We&rsquo;ll now re-run your offer with everyone below. Is this right?</p>
+        <Roster list={cos} note={cos.some((c) => c.financial && c.countIncome && c.status === 'done') ? 'Income counted: ' + cos.filter((c) => c.financial && c.countIncome && c.status === 'done').map((c) => `${c.first} ${inr(c.net)}/mo`).join(', ') : 'No co-applicant income is counted.'} />
+        {cos.some((c) => c.status !== 'done') && <div className="hint" style={{ marginTop: -4, marginBottom: 10 }}>Anyone not yet verified is left out of this run. We&rsquo;ll re-run again when they finish.</div>}
+        {removed.length > 0 && <div className="info-note" style={{ marginBottom: 10 }}><span className="ni"><Ic k="info" s={16} /></span><span>Not included: {removed.map((r) => r.first).join(', ')} (removed). You can still add {removed.length > 1 ? 'them' : removed[0].first} back first.</span></div>}
+        <div className="info-note ok"><span className="ni"><Check s={14} /></span><span>Same rate. {data.locked ? 'Your locked amount never goes down in a re-run.' : `The new offer is valid ${TERMS.offerValidDays} days once locked.`}</span></div>
+      </div></div>
+      <div className="cta-bar">
+        <button className="btn" onClick={() => { log('RERUN-CONFIRM', `Applicant confirmed: ${[ARJUN.first, ...cos.map((c) => c.first)].join(' + ')}${removed.length ? ` · not included: ${removed.map((r) => r.first).join(', ')}` : ''}`, 'INFO'); setOk(true); }}>Yes, re-run my offer <Ic k="arrow" s={16} c="#fff" /></button>
+        <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => { log('RERUN-CONFIRM', 'Applicant chose to make changes first', 'INFO'); go(home); }}>Make changes first</button>
+      </div>
+    </div>
+  );
   return <Engine eyebrow="EARLY BRE · RE-RUN" title={`Re-running your offer with ${name}`} unit="checks" total={3200}
     chips={['CO-INC', 'FOIR', 'LTV', 'B-02', 'COAPP-F', 'AGE', 'GUARD', 'CAP']}
     stages={[
