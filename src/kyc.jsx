@@ -140,10 +140,17 @@ function PanVerify({ onClose, onDone, who = ARJUN, pre = '' }) {
 }
 
 /* Aadhaar OKYC via DigiLocker */
+/* Alternatives to DigiLocker, offered on the Aadhaar intro (not walked in the prototype) */
+const AADHAAR_ALTS = [
+  ['otp', 'I’d rather use Aadhaar OTP e-KYC', 'UIDAI sends an OTP to the Aadhaar-linked mobile.', 'sms'],
+  ['face', 'I’d rather use Aadhaar face authentication', 'A live selfie matched with UIDAI’s photo record.', 'face'],
+  ['video', 'I’d rather do video KYC', 'A short video call with our team, about 5 minutes.', 'camera'],
+];
 function AadhaarDL({ onClose, onDone, who = ARJUN, pre = '' }) {
   const { log } = useJ();
   const [view, setView] = useState('intro');
   const [aad, setAad] = useState(''); const [otp, setOtp] = useState('');
+  const [alt, setAlt] = useState(null);
   const order = ['intro', 'login', 'otp', 'consent'];
   if (view === 'fetch') return (
     <div className="sub"><Fetching slate title="Fetching from DigiLocker" sub="Government-issued Aadhaar e-KYC"
@@ -173,13 +180,21 @@ function AadhaarDL({ onClose, onDone, who = ARJUN, pre = '' }) {
       <div className="scroll"><div className="sub-body">
         {view === 'intro' && <Fragment>
           <div className="sub-lede"><div className="sl-ic slate"><Ic k="aadhaar" s={24} c="#fff" /></div><h2>Verify Aadhaar via DigiLocker</h2>
-            <p>Sharing Aadhaar is <b>voluntary</b>. If you prefer, you can do a short video KYC with our team instead.</p></div>
+            <p>Sharing Aadhaar is <b>voluntary</b>. DigiLocker is quickest; other ways are below.</p></div>
           <div className="sub-points">
             <div className="sub-point"><span className="sp-ic"><Ic k="doc" s={12} /></span><span>No card photos, no manual entry.</span></div>
             <div className="sub-point ok"><span className="sp-ic"><Check s={11} /></span><span>You approve exactly what we can read, one time only.</span></div>
           </div>
           <button className="btn teal" onClick={() => setView('login')}>Continue to DigiLocker</button>
-          <button className="btn ghost" onClick={() => {}}>I&rsquo;d rather do video KYC</button>
+          <div className="alt-kyc">
+            <div className="ak-lab">Other ways to verify</div>
+            {AADHAAR_ALTS.map(([k, t, d, ic]) => (
+              <button key={k} onClick={() => { setAlt(k); log(pre + 'K-03-ALT', `Alternative chosen: ${k === 'otp' ? 'Aadhaar OTP e-KYC' : k === 'face' ? 'Aadhaar face auth' : 'video KYC'} (shown only; prototype uses DigiLocker)`, 'INFO'); }}>
+                <Ic k={ic} s={16} /><span className="ak-t">{t}<span>{d}</span></span><Ic k="chev" s={14} />
+              </button>
+            ))}
+            {alt && <div className="hint" style={{ marginTop: 6 }}>In the live app: {AADHAAR_ALTS.find((a) => a[0] === alt)[2]} This prototype walks the DigiLocker route.</div>}
+          </div>
         </Fragment>}
         {view === 'login' && <Fragment>
           <div className="info-note" style={{ marginBottom: 16 }}><span className="ni"><Ic k="lock" s={16} /></span><span>You&rsquo;re on DigiLocker&rsquo;s secure sign-in. Ujjivan can&rsquo;t see your DigiLocker credentials.</span></div>

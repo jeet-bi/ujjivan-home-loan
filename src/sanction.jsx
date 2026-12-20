@@ -213,8 +213,8 @@ function InPrinciple({ go }) {
         </details>
         {data.eligNow > amt && <div className="info-note ok" style={{ marginTop: 12 }}><span className="ni"><Check s={14} /></span>
           <span>With your co-applicant you&rsquo;re now eligible for up to <b>{lakh(data.eligNow)}</b>. Your RM can raise the locked amount before sanction, with no second fee.</span></div>}
-        <CoappList go={go} canAdd={false} />
-        <div className="hint" style={{ marginTop: cos.length ? 8 : 12 }}>Your RM can still add a co-applicant until sanction; no second fee.</div>
+        <CoappList go={go} />
+        <div className="hint" style={{ marginTop: 8 }}>You can add or remove a co-applicant until sanction; no second fee.</div>
         <div className="o2-sec">Next: we check the house and the seller</div>
         <div className="bens">
           {[['Upload the property papers you have', 'Agreement to sell, seller’s sale deed, tax receipt…'],

@@ -182,6 +182,17 @@ button { font-family: inherit; }
 .btn.off { background: #C9D4D5; box-shadow: none; cursor: not-allowed; }
 .btn.compact { width: auto; padding: 14px 22px; }
 .btn.ghost { background: #fff; color: var(--ink2); border: 1.5px solid var(--border); box-shadow: none; }
+.btn.danger { background: #c2410c; box-shadow: none; }
+.link-btn.rm-btn { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 12px; color: var(--faint); font-weight: 700; }
+.alt-kyc { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+.alt-kyc .ak-lab { font-size: 11.5px; color: var(--faint); font-weight: 700; margin-bottom: 4px; }
+.alt-kyc button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 10px 2px; background: none; border: 0; border-bottom: 1px solid var(--border); cursor: pointer; text-align: left; font: inherit; color: var(--ink); }
+.alt-kyc button:last-child { border-bottom: 0; }
+.alt-kyc .ak-t { flex: 1; font-size: 13px; font-weight: 700; }
+.alt-kyc .ak-t span { display: block; font-size: 11.5px; font-weight: 500; color: var(--faint); margin-top: 1px; }
+.consent-otp { margin: 2px 0 16px; padding: 12px 14px; border-radius: 12px; background: var(--tl); font-size: 12.5px; color: var(--ink2); line-height: 1.5; }
+.consent-otp ul { margin: 6px 0 0; padding-left: 18px; }
+.consent-otp li { margin-bottom: 4px; }
 .btn + .btn { margin-top: 9px; }
 
 /* ─── Brand loader (between stages) ─── */

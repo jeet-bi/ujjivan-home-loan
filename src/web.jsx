@@ -74,10 +74,21 @@ function Lead1({ go }) {
         {otpSent && !verified && (
           <div className="field" style={{ animation: 'drop .2s ease' }}>
             <div className="otp-sent">Enter the 6-digit code sent to <b>+91 {data.mobile}</b></div>
-            <OtpRow value={otp} onChange={(v) => { setOtp(v); if (v.length === 6) { setVerified(true); set({ mobileVerified: true }); log('L-01', 'Mobile OTP verified on 1st attempt', 'PASS'); log('L-07', 'Dedupe on mobile/device — no live or rejected application', 'PASS'); } }} />
+            <OtpRow value={otp} onChange={(v) => { setOtp(v); if (v.length === 6) { setVerified(true); set({ mobileVerified: true }); log('L-01', 'Mobile OTP verified on 1st attempt', 'PASS'); log('L-00', 'Consent by OTP: contact (call, SMS, WhatsApp, email) + Terms of Use + Privacy Notice · time, device logged', 'PASS'); log('L-07', 'Dedupe on mobile/device — no live or rejected application', 'PASS'); } }} />
             <ResendLine />
           </div>
         )}
+        {!verified && (
+          <div className="consent-otp">
+            <b>{otpSent ? 'By entering the OTP, you agree that:' : 'By verifying with OTP, you agree that:'}</b>
+            <ul>
+              <li>Ujjivan SFB may contact you about this application by call, SMS, WhatsApp and email.</li>
+              <li>You accept the <b>Terms of Use</b> and have read the <b>Privacy Notice</b>.</li>
+            </ul>
+            <div className="hint" style={{ marginTop: 4 }}>Next, we&rsquo;ll ask separately for your permission to check your credit bureau report and bank data. Nothing is pulled yet.</div>
+          </div>
+        )}
+        {verified && <div className="hint ok" style={{ marginTop: -6, marginBottom: 14 }}><Check s={9} /> Consent recorded with your OTP: contact about this application, Terms of Use and Privacy Notice.</div>}
         <div className="field"><div className="lab">Full name (as on your ID)</div>
           <div className="ctrl"><input placeholder="e.g. Arjun Ramesh Mehta" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div></div>
         <div className="row2">
@@ -148,10 +159,9 @@ function Lead3({ go }) {
     purpose: 'resale', ptype: 'Independent house', pin: data.pin || '', price: data.price || '', loan: data.loan || '',
     tenure: 20, sellerType: 'Individual', rel: data.rel || '', owners: data.owners || 'Just me',
   });
-  const [c, setC] = useState({ comms: false, terms: false });
   const fill = () => setF({ ...f, pin: DEAL.pin, price: String(b.price), loan: String(b.ask), rel: 'Neighbour', owners: sc === 'coappMandatory' ? 'Jointly with spouse' : f.owners });
   const price = +f.price || 0, loan = +f.loan || 0, cap = ltvCap(price) * price;
-  const ok = f.pin.length === 6 && price && loan && f.rel && c.comms && c.terms;
+  const ok = f.pin.length === 6 && price && loan && f.rel;
   const maxT = Math.min(30, 60 - ARJUN.age);
   const submit = () => {
     if (!ok) return;
@@ -203,12 +213,6 @@ function Lead3({ go }) {
           {f.owners !== 'Just me' && <div className="hint">Every co-owner must be a co-applicant. You&rsquo;ll add them after you see your offer, by invite or with you on this phone.</div>}
         </div>
         <div className="center" style={{ marginBottom: 12 }}><DemoChip onClick={fill}>Fill Arjun&rsquo;s deal</DemoChip></div>
-        <div className="consents">
-          <Consent on={c.comms} onToggle={() => setC({ ...c, comms: !c.comms })}><span className="req">*</span> Ujjivan SFB may contact me about this application by call, SMS, WhatsApp and email.</Consent>
-          <Consent on={c.terms} onToggle={() => setC({ ...c, terms: !c.terms })}><span className="req">*</span> I agree to the <b>Terms of Use</b> and have read the <b>Privacy Notice</b>.</Consent>
-        </div>
-        <div className="info-note" style={{ marginTop: 6 }}><span className="ni"><Ic k="info" s={16} /></span>
-          <span>Next, we&rsquo;ll ask separately for your permission to check your credit bureau report and bank data. Nothing is pulled yet.</span></div>
       </div></div>
       <div className="cta-bar"><button className={'btn' + (ok ? '' : ' off')} onClick={submit}>See my eligibility <Ic k="arrow" s={16} c="#fff" /></button></div>
     </div>

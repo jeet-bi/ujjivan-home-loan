@@ -18,11 +18,14 @@ function coappRuleLogs(c, log, fail) {
   occOf(c.occ).docs.forEach((d, i) => log(`COAPP-DOC-0${i + 1}`, `${c.first}: ${d}`, 'PASS'));
 }
 
-/* Co-applicants on file, with live invite status. canAdd hides "Add another" (e.g. on the letter). */
-function CoappList({ go, canAdd = true }) {
-  const { data, set, log } = useJ();
+/* Co-applicants on file, with live invite status, plus add and remove (offer page and locked letter).
+   Removing is honest about what happens to the amount; a co-owner can't be removed while the home is joint. */
+function CoappList({ go, canAdd = true, canRemove = true }) {
+  const { sc, data, set, log } = useJ();
+  const [rm, setRm] = useState(null);
   const cos = activeCoapps(data);
-  if (!cos.length) return null;
+  if (!cos.length && !canAdd) return null;
+  const joint = data.owners && data.owners !== 'Just me';
   const advance = (c) => {
     const next = c.status === 'invited' ? 'progress' : 'done';
     const coapps = data.coapps.map((x) => (x.id === c.id ? { ...x, status: next } : x));
@@ -32,13 +35,33 @@ function CoappList({ go, canAdd = true }) {
     set({ coapps, rerunWith: c.first });
     go('rerun');
   };
+  /* What removing c does to the amount */
+  const impact = (c) => {
+    const ten = data.locked ? data.locked.tenure : data.tenure || DEAL.tenureYrs;
+    const without = { ...data, coapps: data.coapps.map((x) => (x.id === c.id ? { ...x, status: 'removed' } : x)) };
+    const now = offerFor(sc, coIncomeOf(data), ten).elig, after = offerFor(sc, coIncomeOf(without), ten).elig;
+    const cur = data.locked ? data.locked.amount : Math.min(data.ask || dealBase(sc).ask, now);
+    return { cur, after: Math.min(cur, after), coapps: without.coapps };
+  };
+  const doRemove = (c) => {
+    const { cur, after, coapps } = impact(c);
+    const patch = { coapps };
+    if (data.locked && after < cur) patch.locked = { ...data.locked, amount: after };
+    if (data.eligNow) patch.eligNow = null;
+    set(patch);
+    log('COAPP-REMOVE-' + c.id.toUpperCase(), `${c.first} removed by applicant${c.status === 'invited' || c.status === 'progress' ? ' · invite link cancelled' : ''}${after < cur ? ` · amount ${lakhS(cur)} → ${lakhS(after)}` : ' · amount unchanged'}`, after < cur ? 'FLAG' : 'INFO');
+    setRm(null);
+  };
   const steps = ['invited', 'progress', 'done'];
+  const rc = rm && cos.find((c) => c.id === rm);
+  const ri = rc && impact(rc);
   return (
     <Fragment>
       <div className="o2-sec">Co-applicants on your file</div>
+      {!cos.length && <div className="hint" style={{ marginTop: -2, marginBottom: 8 }}>None yet. Optional: add a family member to share the loan or to raise the amount.</div>}
       {cos.map((c) => (
         <Fragment key={c.id}>
-          <div className="person" style={{ alignItems: c.mode === 'invite' && c.status !== 'done' ? 'flex-start' : 'center' }}>
+          <div className="person" style={{ alignItems: 'flex-start' }}>
             <div className="av or">{c.initials}</div>
             <div className="pn"><b>{c.name}</b>
               <span>{c.rel} · {!c.financial ? 'non-financial' : c.countIncome ? 'income counts' : 'income not counted'} · {c.mode === 'invite' ? 'invite link' : 'done with you'}</span>
@@ -50,6 +73,9 @@ function CoappList({ go, canAdd = true }) {
                   })}
                 </div>
               )}
+              {canRemove && (c.coOwner && joint
+                ? <div className="hint" style={{ marginTop: 4 }}>Co-owner · stays on the loan</div>
+                : <button className="link-btn rm-btn" onClick={() => setRm(c.id)}><Ic k="close" s={12} /> Remove</button>)}
             </div>
             <span className={'tk-tag' + (c.status === 'done' ? '' : ' or')}>{c.status === 'done' ? 'Verified' : c.status === 'manual' ? 'In review' : c.status === 'progress' ? 'In progress' : 'Invited'}</span>
           </div>
@@ -61,8 +87,23 @@ function CoappList({ go, canAdd = true }) {
         </Fragment>
       ))}
       {canAdd && (cos.length < MAX_COAPPS
-        ? <button className="link-btn" onClick={() => { set({ coappReason: null, coappMust: false }); go('coapp'); }}><Ic k="users" s={14} /> Add another co-applicant</button>
-        : <div className="hint">Need more? Your RM can add them.</div>)}
+        ? <button className="link-btn" onClick={() => { set({ coappReason: null, coappMust: false }); go('coapp'); }}><Ic k="users" s={14} /> {cos.length ? 'Add another co-applicant' : 'Add a co-applicant'}</button>
+        : <div className="hint">Up to two co-applicants online. Remove one to add someone else.</div>)}
+
+      {rc && (
+        <Sheet onClose={() => setRm(null)}>
+          <h3>Remove {rc.first}?</h3>
+          <p className="lede">
+            {rc.status === 'invited' || rc.status === 'progress' ? `${rc.first}'s invite link will stop working and anything they've shared so far is discarded. ` : `${rc.first} comes off your application and their documents are no longer used. `}
+            {ri.after < ri.cur
+              ? <Fragment>Your {data.locked ? 'locked amount' : 'offer'} counts {rc.first}&rsquo;s income, so it drops from <b>{lakh(ri.cur)}</b> to <b>{lakh(ri.after)}</b>.</Fragment>
+              : <Fragment>Your {data.locked ? 'locked amount' : 'offer'} stays at <b>{lakh(ri.cur)}</b>.</Fragment>}
+          </p>
+          {data.locked && <div className="hint" style={{ marginBottom: 12 }}>No second login fee. You can add someone else until sanction.</div>}
+          <button className="btn danger" onClick={() => doRemove(rc)}>Remove {rc.first}</button>
+          <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => setRm(null)}>Keep {rc.first}</button>
+        </Sheet>
+      )}
     </Fragment>
   );
 }
@@ -140,7 +181,7 @@ function Offer({ go }) {
             <div className="hint">You were 10 points short of Grade A (8.50%). Paying off the personal loan early would help at your next rate review.</div>
           </div>
         </details>
-        <CoappList go={go} canAdd={false} />
+        <CoappList go={go} canAdd={canAdd} />
         <div className="o2-sec">Next: we check the house and the seller</div>
         <div className="bens">
           {[['Lock your offer', `A one-time login fee of ${inr(TERMS.loginFee.total)} reserves it for ${TERMS.offerValidDays} days`],
@@ -243,7 +284,8 @@ function Coapp({ go }) {
       coOwner: coOwnerPending && f.rel === 'Spouse', mode,
     };
   };
-  const back = view === 'who' ? (must ? undefined : () => go('offer')) : () => setView(view === 'invite' ? 'mode' : 'who');
+  const home = data.locked ? 'ips' : 'offer';
+  const back = view === 'who' ? (must ? undefined : () => go(home)) : () => setView(view === 'invite' ? 'mode' : 'who');
   return (
     <div className="app">
       <FlowHeader title={view === 'who' ? 'Add a co-applicant' : view === 'mode' ? `How will ${first} do KYC?` : `Invite ${first}`}
@@ -297,7 +339,7 @@ function Coapp({ go }) {
           <div className="sms"><div className="sh"><b>UJJIVN · SMS to {maskMob(f.mobile)}</b><span>now</span></div>
             <p>{ARJUN.name} has added you as a co-applicant on home loan {DEAL.appId}. Verify in about 5 min: <a>ujjivansfb.in/co/K8f2</a> · valid 24 hrs · do not share.</p></div>
           <KV rows={[['Link valid', '24 hours'], ['Reminder', 'After 24 hours'], ['RM call', 'After 72 hours'], ['What they do', coappDocs({ financial: occ.fin, countIncome: f.countIncome, occ: f.occ }).join(', ')]]} />
-          <div className="info-note"><span className="ni"><Ic k="info" s={16} /></span><span>You can lock your offer now. We&rsquo;ll re-run it when {first} finishes.</span></div>
+          <div className="info-note"><span className="ni"><Ic k="info" s={16} /></span><span>{data.locked ? `Your locked offer stays as it is. We’ll re-run it when ${first} finishes.` : `You can lock your offer now. We’ll re-run it when ${first} finishes.`}</span></div>
         </Fragment>}
       </div></div>
       <div className="cta-bar">
@@ -315,7 +357,7 @@ function Coapp({ go }) {
           log('COAPP-DOCS', `${d.first}: ${coappDocs(d).length} items triggered · ${d.financial && d.countIncome ? occOf(d.occ).docs.join(', ') : 'identity + bureau only'}`, 'INFO');
           log('COAPP-INVITE-' + d.id.toUpperCase(), `Link sent to ${d.mobileMasked} · valid 24 h · reminder 24 h · RM call 72 h`, 'INFO');
           set({ coapps: [...(data.coapps || []), d], coappMust: false, coappReason: null });
-          go('offer');
+          go(home);
         }}><Ic k="sms" s={16} c="#fff" /> Send invite</button>}
       </div>
     </div>
@@ -413,9 +455,9 @@ function CoappKyc({ go }) {
     if (out === 'PASS') return <SubDone title={`${c.first} is on your application`} chip={aa ? 'Income verified' : 'Non-financial · bureau clear'}
       line={aa ? `Verified. We'll now re-run your offer with ${c.first}'s income.` : `Verified as a non-financial co-applicant. We'll refresh your offer.`} cta="Re-run my offer" onDone={() => go('rerun')} />;
     if (out === 'MANUAL') return <SubDone warn title={`We'll review ${c.first}'s details`} chip="Credit review · you can keep going"
-      line={`${c.first} co-owns the home, so our credit team reviews this instead of removing ${c.first}. Your offer stays as it is.`} cta="Back to my offer" onDone={() => go('offer')} />;
+      line={`${c.first} co-owns the home, so our credit team reviews this instead of removing ${c.first}. Your offer stays as it is.`} cta="Back to my offer" onDone={() => go(data.locked ? 'ips' : 'offer')} />;
     return <SubDone warn title={`${c.first} could not be added`} chip="Your own offer is unchanged"
-      line={`We've sent ${c.first} the reasons privately; they aren't shown here. You can add someone else or continue on your own.`} cta="Back to my offer" onDone={() => go('offer')} />;
+      line={`We've sent ${c.first} the reasons privately; they aren't shown here. You can add someone else or continue on your own.`} cta="Back to my offer" onDone={() => go(data.locked ? 'ips' : 'offer')} />;
   }
 
   const keys = ['consent', 'pan', 'aadhaar', 'face', 'consents', ...(aa ? ['docs'] : [])];

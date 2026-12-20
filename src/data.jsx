@@ -92,7 +92,7 @@ const COAPP_NFB = [
 ];
 
 /* Mandatory co-applicant: returns a one-line reason, or null */
-const activeCoapps = (data) => (data.coapps || []).filter((c) => c.status !== 'failed');
+const activeCoapps = (data) => (data.coapps || []).filter((c) => c.status !== 'failed' && c.status !== 'removed');
 function mandatoryReason(data) {
   const p = personaOf(data);
   if (data.owners && data.owners !== 'Just me') return "You'll own the home jointly, and every co-owner must be a co-applicant.";

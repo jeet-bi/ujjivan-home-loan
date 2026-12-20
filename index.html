@@ -197,6 +197,17 @@ button { font-family: inherit; }
 .btn.off { background: #C9D4D5; box-shadow: none; cursor: not-allowed; }
 .btn.compact { width: auto; padding: 14px 22px; }
 .btn.ghost { background: #fff; color: var(--ink2); border: 1.5px solid var(--border); box-shadow: none; }
+.btn.danger { background: #c2410c; box-shadow: none; }
+.link-btn.rm-btn { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 12px; color: var(--faint); font-weight: 700; }
+.alt-kyc { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+.alt-kyc .ak-lab { font-size: 11.5px; color: var(--faint); font-weight: 700; margin-bottom: 4px; }
+.alt-kyc button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 10px 2px; background: none; border: 0; border-bottom: 1px solid var(--border); cursor: pointer; text-align: left; font: inherit; color: var(--ink); }
+.alt-kyc button:last-child { border-bottom: 0; }
+.alt-kyc .ak-t { flex: 1; font-size: 13px; font-weight: 700; }
+.alt-kyc .ak-t span { display: block; font-size: 11.5px; font-weight: 500; color: var(--faint); margin-top: 1px; }
+.consent-otp { margin: 2px 0 16px; padding: 12px 14px; border-radius: 12px; background: var(--tl); font-size: 12.5px; color: var(--ink2); line-height: 1.5; }
+.consent-otp ul { margin: 6px 0 0; padding-left: 18px; }
+.consent-otp li { margin-bottom: 4px; }
 .btn + .btn { margin-top: 9px; }
 
 /* ─── Brand loader (between stages) ─── */
@@ -640,7 +651,7 @@ const COAPP_NFB = [
 ];
 
 /* Mandatory co-applicant: returns a one-line reason, or null */
-const activeCoapps = (data) => (data.coapps || []).filter((c) => c.status !== 'failed');
+const activeCoapps = (data) => (data.coapps || []).filter((c) => c.status !== 'failed' && c.status !== 'removed');
 function mandatoryReason(data) {
   const p = personaOf(data);
   if (data.owners && data.owners !== 'Just me') return "You'll own the home jointly, and every co-owner must be a co-applicant.";
@@ -1164,10 +1175,21 @@ function Lead1({ go }) {
         {otpSent && !verified && (
           <div className="field" style={{ animation: 'drop .2s ease' }}>
             <div className="otp-sent">Enter the 6-digit code sent to <b>+91 {data.mobile}</b></div>
-            <OtpRow value={otp} onChange={(v) => { setOtp(v); if (v.length === 6) { setVerified(true); set({ mobileVerified: true }); log('L-01', 'Mobile OTP verified on 1st attempt', 'PASS'); log('L-07', 'Dedupe on mobile/device — no live or rejected application', 'PASS'); } }} />
+            <OtpRow value={otp} onChange={(v) => { setOtp(v); if (v.length === 6) { setVerified(true); set({ mobileVerified: true }); log('L-01', 'Mobile OTP verified on 1st attempt', 'PASS'); log('L-00', 'Consent by OTP: contact (call, SMS, WhatsApp, email) + Terms of Use + Privacy Notice · time, device logged', 'PASS'); log('L-07', 'Dedupe on mobile/device — no live or rejected application', 'PASS'); } }} />
             <ResendLine />
           </div>
         )}
+        {!verified && (
+          <div className="consent-otp">
+            <b>{otpSent ? 'By entering the OTP, you agree that:' : 'By verifying with OTP, you agree that:'}</b>
+            <ul>
+              <li>Ujjivan SFB may contact you about this application by call, SMS, WhatsApp and email.</li>
+              <li>You accept the <b>Terms of Use</b> and have read the <b>Privacy Notice</b>.</li>
+            </ul>
+            <div className="hint" style={{ marginTop: 4 }}>Next, we&rsquo;ll ask separately for your permission to check your credit bureau report and bank data. Nothing is pulled yet.</div>
+          </div>
+        )}
+        {verified && <div className="hint ok" style={{ marginTop: -6, marginBottom: 14 }}><Check s={9} /> Consent recorded with your OTP: contact about this application, Terms of Use and Privacy Notice.</div>}
         <div className="field"><div className="lab">Full name (as on your ID)</div>
           <div className="ctrl"><input placeholder="e.g. Arjun Ramesh Mehta" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div></div>
         <div className="row2">
@@ -1238,10 +1260,9 @@ function Lead3({ go }) {
     purpose: 'resale', ptype: 'Independent house', pin: data.pin || '', price: data.price || '', loan: data.loan || '',
     tenure: 20, sellerType: 'Individual', rel: data.rel || '', owners: data.owners || 'Just me',
   });
-  const [c, setC] = useState({ comms: false, terms: false });
   const fill = () => setF({ ...f, pin: DEAL.pin, price: String(b.price), loan: String(b.ask), rel: 'Neighbour', owners: sc === 'coappMandatory' ? 'Jointly with spouse' : f.owners });
   const price = +f.price || 0, loan = +f.loan || 0, cap = ltvCap(price) * price;
-  const ok = f.pin.length === 6 && price && loan && f.rel && c.comms && c.terms;
+  const ok = f.pin.length === 6 && price && loan && f.rel;
   const maxT = Math.min(30, 60 - ARJUN.age);
   const submit = () => {
     if (!ok) return;
@@ -1293,12 +1314,6 @@ function Lead3({ go }) {
           {f.owners !== 'Just me' && <div className="hint">Every co-owner must be a co-applicant. You&rsquo;ll add them after you see your offer, by invite or with you on this phone.</div>}
         </div>
         <div className="center" style={{ marginBottom: 12 }}><DemoChip onClick={fill}>Fill Arjun&rsquo;s deal</DemoChip></div>
-        <div className="consents">
-          <Consent on={c.comms} onToggle={() => setC({ ...c, comms: !c.comms })}><span className="req">*</span> Ujjivan SFB may contact me about this application by call, SMS, WhatsApp and email.</Consent>
-          <Consent on={c.terms} onToggle={() => setC({ ...c, terms: !c.terms })}><span className="req">*</span> I agree to the <b>Terms of Use</b> and have read the <b>Privacy Notice</b>.</Consent>
-        </div>
-        <div className="info-note" style={{ marginTop: 6 }}><span className="ni"><Ic k="info" s={16} /></span>
-          <span>Next, we&rsquo;ll ask separately for your permission to check your credit bureau report and bank data. Nothing is pulled yet.</span></div>
       </div></div>
       <div className="cta-bar"><button className={'btn' + (ok ? '' : ' off')} onClick={submit}>See my eligibility <Ic k="arrow" s={16} c="#fff" /></button></div>
     </div>
@@ -1506,10 +1521,17 @@ function PanVerify({ onClose, onDone, who = ARJUN, pre = '' }) {
 }
 
 /* Aadhaar OKYC via DigiLocker */
+/* Alternatives to DigiLocker, offered on the Aadhaar intro (not walked in the prototype) */
+const AADHAAR_ALTS = [
+  ['otp', 'I’d rather use Aadhaar OTP e-KYC', 'UIDAI sends an OTP to the Aadhaar-linked mobile.', 'sms'],
+  ['face', 'I’d rather use Aadhaar face authentication', 'A live selfie matched with UIDAI’s photo record.', 'face'],
+  ['video', 'I’d rather do video KYC', 'A short video call with our team, about 5 minutes.', 'camera'],
+];
 function AadhaarDL({ onClose, onDone, who = ARJUN, pre = '' }) {
   const { log } = useJ();
   const [view, setView] = useState('intro');
   const [aad, setAad] = useState(''); const [otp, setOtp] = useState('');
+  const [alt, setAlt] = useState(null);
   const order = ['intro', 'login', 'otp', 'consent'];
   if (view === 'fetch') return (
     <div className="sub"><Fetching slate title="Fetching from DigiLocker" sub="Government-issued Aadhaar e-KYC"
@@ -1539,13 +1561,21 @@ function AadhaarDL({ onClose, onDone, who = ARJUN, pre = '' }) {
       <div className="scroll"><div className="sub-body">
         {view === 'intro' && <Fragment>
           <div className="sub-lede"><div className="sl-ic slate"><Ic k="aadhaar" s={24} c="#fff" /></div><h2>Verify Aadhaar via DigiLocker</h2>
-            <p>Sharing Aadhaar is <b>voluntary</b>. If you prefer, you can do a short video KYC with our team instead.</p></div>
+            <p>Sharing Aadhaar is <b>voluntary</b>. DigiLocker is quickest; other ways are below.</p></div>
           <div className="sub-points">
             <div className="sub-point"><span className="sp-ic"><Ic k="doc" s={12} /></span><span>No card photos, no manual entry.</span></div>
             <div className="sub-point ok"><span className="sp-ic"><Check s={11} /></span><span>You approve exactly what we can read, one time only.</span></div>
           </div>
           <button className="btn teal" onClick={() => setView('login')}>Continue to DigiLocker</button>
-          <button className="btn ghost" onClick={() => {}}>I&rsquo;d rather do video KYC</button>
+          <div className="alt-kyc">
+            <div className="ak-lab">Other ways to verify</div>
+            {AADHAAR_ALTS.map(([k, t, d, ic]) => (
+              <button key={k} onClick={() => { setAlt(k); log(pre + 'K-03-ALT', `Alternative chosen: ${k === 'otp' ? 'Aadhaar OTP e-KYC' : k === 'face' ? 'Aadhaar face auth' : 'video KYC'} (shown only; prototype uses DigiLocker)`, 'INFO'); }}>
+                <Ic k={ic} s={16} /><span className="ak-t">{t}<span>{d}</span></span><Ic k="chev" s={14} />
+              </button>
+            ))}
+            {alt && <div className="hint" style={{ marginTop: 6 }}>In the live app: {AADHAAR_ALTS.find((a) => a[0] === alt)[2]} This prototype walks the DigiLocker route.</div>}
+          </div>
         </Fragment>}
         {view === 'login' && <Fragment>
           <div className="info-note" style={{ marginBottom: 16 }}><span className="ni"><Ic k="lock" s={16} /></span><span>You&rsquo;re on DigiLocker&rsquo;s secure sign-in. Ujjivan can&rsquo;t see your DigiLocker credentials.</span></div>
@@ -2036,8 +2066,8 @@ function InPrinciple({ go }) {
         </details>
         {data.eligNow > amt && <div className="info-note ok" style={{ marginTop: 12 }}><span className="ni"><Check s={14} /></span>
           <span>With your co-applicant you&rsquo;re now eligible for up to <b>{lakh(data.eligNow)}</b>. Your RM can raise the locked amount before sanction, with no second fee.</span></div>}
-        <CoappList go={go} canAdd={false} />
-        <div className="hint" style={{ marginTop: cos.length ? 8 : 12 }}>Your RM can still add a co-applicant until sanction; no second fee.</div>
+        <CoappList go={go} />
+        <div className="hint" style={{ marginTop: 8 }}>You can add or remove a co-applicant until sanction; no second fee.</div>
         <div className="o2-sec">Next: we check the house and the seller</div>
         <div className="bens">
           {[['Upload the property papers you have', 'Agreement to sell, seller’s sale deed, tax receipt…'],
@@ -2077,11 +2107,14 @@ function coappRuleLogs(c, log, fail) {
   occOf(c.occ).docs.forEach((d, i) => log(`COAPP-DOC-0${i + 1}`, `${c.first}: ${d}`, 'PASS'));
 }
 
-/* Co-applicants on file, with live invite status. canAdd hides "Add another" (e.g. on the letter). */
-function CoappList({ go, canAdd = true }) {
-  const { data, set, log } = useJ();
+/* Co-applicants on file, with live invite status, plus add and remove (offer page and locked letter).
+   Removing is honest about what happens to the amount; a co-owner can't be removed while the home is joint. */
+function CoappList({ go, canAdd = true, canRemove = true }) {
+  const { sc, data, set, log } = useJ();
+  const [rm, setRm] = useState(null);
   const cos = activeCoapps(data);
-  if (!cos.length) return null;
+  if (!cos.length && !canAdd) return null;
+  const joint = data.owners && data.owners !== 'Just me';
   const advance = (c) => {
     const next = c.status === 'invited' ? 'progress' : 'done';
     const coapps = data.coapps.map((x) => (x.id === c.id ? { ...x, status: next } : x));
@@ -2091,13 +2124,33 @@ function CoappList({ go, canAdd = true }) {
     set({ coapps, rerunWith: c.first });
     go('rerun');
   };
+  /* What removing c does to the amount */
+  const impact = (c) => {
+    const ten = data.locked ? data.locked.tenure : data.tenure || DEAL.tenureYrs;
+    const without = { ...data, coapps: data.coapps.map((x) => (x.id === c.id ? { ...x, status: 'removed' } : x)) };
+    const now = offerFor(sc, coIncomeOf(data), ten).elig, after = offerFor(sc, coIncomeOf(without), ten).elig;
+    const cur = data.locked ? data.locked.amount : Math.min(data.ask || dealBase(sc).ask, now);
+    return { cur, after: Math.min(cur, after), coapps: without.coapps };
+  };
+  const doRemove = (c) => {
+    const { cur, after, coapps } = impact(c);
+    const patch = { coapps };
+    if (data.locked && after < cur) patch.locked = { ...data.locked, amount: after };
+    if (data.eligNow) patch.eligNow = null;
+    set(patch);
+    log('COAPP-REMOVE-' + c.id.toUpperCase(), `${c.first} removed by applicant${c.status === 'invited' || c.status === 'progress' ? ' · invite link cancelled' : ''}${after < cur ? ` · amount ${lakhS(cur)} → ${lakhS(after)}` : ' · amount unchanged'}`, after < cur ? 'FLAG' : 'INFO');
+    setRm(null);
+  };
   const steps = ['invited', 'progress', 'done'];
+  const rc = rm && cos.find((c) => c.id === rm);
+  const ri = rc && impact(rc);
   return (
     <Fragment>
       <div className="o2-sec">Co-applicants on your file</div>
+      {!cos.length && <div className="hint" style={{ marginTop: -2, marginBottom: 8 }}>None yet. Optional: add a family member to share the loan or to raise the amount.</div>}
       {cos.map((c) => (
         <Fragment key={c.id}>
-          <div className="person" style={{ alignItems: c.mode === 'invite' && c.status !== 'done' ? 'flex-start' : 'center' }}>
+          <div className="person" style={{ alignItems: 'flex-start' }}>
             <div className="av or">{c.initials}</div>
             <div className="pn"><b>{c.name}</b>
               <span>{c.rel} · {!c.financial ? 'non-financial' : c.countIncome ? 'income counts' : 'income not counted'} · {c.mode === 'invite' ? 'invite link' : 'done with you'}</span>
@@ -2109,6 +2162,9 @@ function CoappList({ go, canAdd = true }) {
                   })}
                 </div>
               )}
+              {canRemove && (c.coOwner && joint
+                ? <div className="hint" style={{ marginTop: 4 }}>Co-owner · stays on the loan</div>
+                : <button className="link-btn rm-btn" onClick={() => setRm(c.id)}><Ic k="close" s={12} /> Remove</button>)}
             </div>
             <span className={'tk-tag' + (c.status === 'done' ? '' : ' or')}>{c.status === 'done' ? 'Verified' : c.status === 'manual' ? 'In review' : c.status === 'progress' ? 'In progress' : 'Invited'}</span>
           </div>
@@ -2120,8 +2176,23 @@ function CoappList({ go, canAdd = true }) {
         </Fragment>
       ))}
       {canAdd && (cos.length < MAX_COAPPS
-        ? <button className="link-btn" onClick={() => { set({ coappReason: null, coappMust: false }); go('coapp'); }}><Ic k="users" s={14} /> Add another co-applicant</button>
-        : <div className="hint">Need more? Your RM can add them.</div>)}
+        ? <button className="link-btn" onClick={() => { set({ coappReason: null, coappMust: false }); go('coapp'); }}><Ic k="users" s={14} /> {cos.length ? 'Add another co-applicant' : 'Add a co-applicant'}</button>
+        : <div className="hint">Up to two co-applicants online. Remove one to add someone else.</div>)}
+
+      {rc && (
+        <Sheet onClose={() => setRm(null)}>
+          <h3>Remove {rc.first}?</h3>
+          <p className="lede">
+            {rc.status === 'invited' || rc.status === 'progress' ? `${rc.first}'s invite link will stop working and anything they've shared so far is discarded. ` : `${rc.first} comes off your application and their documents are no longer used. `}
+            {ri.after < ri.cur
+              ? <Fragment>Your {data.locked ? 'locked amount' : 'offer'} counts {rc.first}&rsquo;s income, so it drops from <b>{lakh(ri.cur)}</b> to <b>{lakh(ri.after)}</b>.</Fragment>
+              : <Fragment>Your {data.locked ? 'locked amount' : 'offer'} stays at <b>{lakh(ri.cur)}</b>.</Fragment>}
+          </p>
+          {data.locked && <div className="hint" style={{ marginBottom: 12 }}>No second login fee. You can add someone else until sanction.</div>}
+          <button className="btn danger" onClick={() => doRemove(rc)}>Remove {rc.first}</button>
+          <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => setRm(null)}>Keep {rc.first}</button>
+        </Sheet>
+      )}
     </Fragment>
   );
 }
@@ -2199,7 +2270,7 @@ function Offer({ go }) {
             <div className="hint">You were 10 points short of Grade A (8.50%). Paying off the personal loan early would help at your next rate review.</div>
           </div>
         </details>
-        <CoappList go={go} canAdd={false} />
+        <CoappList go={go} canAdd={canAdd} />
         <div className="o2-sec">Next: we check the house and the seller</div>
         <div className="bens">
           {[['Lock your offer', `A one-time login fee of ${inr(TERMS.loginFee.total)} reserves it for ${TERMS.offerValidDays} days`],
@@ -2302,7 +2373,8 @@ function Coapp({ go }) {
       coOwner: coOwnerPending && f.rel === 'Spouse', mode,
     };
   };
-  const back = view === 'who' ? (must ? undefined : () => go('offer')) : () => setView(view === 'invite' ? 'mode' : 'who');
+  const home = data.locked ? 'ips' : 'offer';
+  const back = view === 'who' ? (must ? undefined : () => go(home)) : () => setView(view === 'invite' ? 'mode' : 'who');
   return (
     <div className="app">
       <FlowHeader title={view === 'who' ? 'Add a co-applicant' : view === 'mode' ? `How will ${first} do KYC?` : `Invite ${first}`}
@@ -2356,7 +2428,7 @@ function Coapp({ go }) {
           <div className="sms"><div className="sh"><b>UJJIVN · SMS to {maskMob(f.mobile)}</b><span>now</span></div>
             <p>{ARJUN.name} has added you as a co-applicant on home loan {DEAL.appId}. Verify in about 5 min: <a>ujjivansfb.in/co/K8f2</a> · valid 24 hrs · do not share.</p></div>
           <KV rows={[['Link valid', '24 hours'], ['Reminder', 'After 24 hours'], ['RM call', 'After 72 hours'], ['What they do', coappDocs({ financial: occ.fin, countIncome: f.countIncome, occ: f.occ }).join(', ')]]} />
-          <div className="info-note"><span className="ni"><Ic k="info" s={16} /></span><span>You can lock your offer now. We&rsquo;ll re-run it when {first} finishes.</span></div>
+          <div className="info-note"><span className="ni"><Ic k="info" s={16} /></span><span>{data.locked ? `Your locked offer stays as it is. We’ll re-run it when ${first} finishes.` : `You can lock your offer now. We’ll re-run it when ${first} finishes.`}</span></div>
         </Fragment>}
       </div></div>
       <div className="cta-bar">
@@ -2374,7 +2446,7 @@ function Coapp({ go }) {
           log('COAPP-DOCS', `${d.first}: ${coappDocs(d).length} items triggered · ${d.financial && d.countIncome ? occOf(d.occ).docs.join(', ') : 'identity + bureau only'}`, 'INFO');
           log('COAPP-INVITE-' + d.id.toUpperCase(), `Link sent to ${d.mobileMasked} · valid 24 h · reminder 24 h · RM call 72 h`, 'INFO');
           set({ coapps: [...(data.coapps || []), d], coappMust: false, coappReason: null });
-          go('offer');
+          go(home);
         }}><Ic k="sms" s={16} c="#fff" /> Send invite</button>}
       </div>
     </div>
@@ -2472,9 +2544,9 @@ function CoappKyc({ go }) {
     if (out === 'PASS') return <SubDone title={`${c.first} is on your application`} chip={aa ? 'Income verified' : 'Non-financial · bureau clear'}
       line={aa ? `Verified. We'll now re-run your offer with ${c.first}'s income.` : `Verified as a non-financial co-applicant. We'll refresh your offer.`} cta="Re-run my offer" onDone={() => go('rerun')} />;
     if (out === 'MANUAL') return <SubDone warn title={`We'll review ${c.first}'s details`} chip="Credit review · you can keep going"
-      line={`${c.first} co-owns the home, so our credit team reviews this instead of removing ${c.first}. Your offer stays as it is.`} cta="Back to my offer" onDone={() => go('offer')} />;
+      line={`${c.first} co-owns the home, so our credit team reviews this instead of removing ${c.first}. Your offer stays as it is.`} cta="Back to my offer" onDone={() => go(data.locked ? 'ips' : 'offer')} />;
     return <SubDone warn title={`${c.first} could not be added`} chip="Your own offer is unchanged"
-      line={`We've sent ${c.first} the reasons privately; they aren't shown here. You can add someone else or continue on your own.`} cta="Back to my offer" onDone={() => go('offer')} />;
+      line={`We've sent ${c.first} the reasons privately; they aren't shown here. You can add someone else or continue on your own.`} cta="Back to my offer" onDone={() => go(data.locked ? 'ips' : 'offer')} />;
   }
 
   const keys = ['consent', 'pan', 'aadhaar', 'face', 'consents', ...(aa ? ['docs'] : [])];
