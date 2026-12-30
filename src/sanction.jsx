@@ -189,7 +189,7 @@ function InPrinciple({ go }) {
     <div className="app">
       <div className="o2-hero">
         <div className="o2-top"><div className="o2-back" onClick={() => go('lock')}><Ic k="back" s={15} c="#fff" /></div><div className="o2-eyebrow">OFFER LOCKED · IN-PRINCIPLE LETTER</div><div style={{ width: 32 }} /></div>
-        <div className="o2-matched"><span className="o2-pulse" /> Issued on payment of the login fee · no human review needed</div>
+        <div className="o2-matched"><span className="o2-pulse" /> Issued on payment of the login fee · {data.finManual ? 'income reviewed by credit' : 'no human review needed'}</div>
         <div className="o2-approved">Congratulations {ARJUN.first}, you&rsquo;re approved for</div>
         <div className="o2-amount">{inr(amt)}</div>
         <div className="o2-amtlabel">home loan · subject to property clearance</div>

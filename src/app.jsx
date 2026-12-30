@@ -36,6 +36,29 @@ const HASH = location.hash.slice(1).split('&');
 const START = SCREEN_STAGE[HASH[0]] ? HASH[0] : 'web';
 const START_SC = SCENARIOS.some((x) => x.id === HASH[1]) ? HASH[1] : 'happy';
 
+/* Control tower (ops console): property document checklist per transaction type. Ops edits it without a release;
+   the customer's "Property papers" task reads it live. Switch the type here to see the checklist change. */
+function ControlTower({ sc, data, set }) {
+  const { t, docs } = propDocsFor(sc, data);
+  return (
+    <div className="panel">
+      <h3>Control tower · property papers <small>{CONTROL_TOWER.version}</small></h3>
+      <select className="scn" value={t} onChange={(e) => set({ txnType: e.target.value })}>
+        {Object.entries(CONTROL_TOWER.types).map(([k, v]) => <option key={k} value={k}>{v.label} · {v.code}</option>)}
+      </select>
+      <div className="ct-list" style={{ marginTop: 8 }}>
+        {docs.map((d) => (
+          <div className={'ct-row' + (d.needed ? '' : ' off')} key={d.n}>
+            <span style={{ flex: 1 }}>{d.needed ? '●' : '○'} {d.n}</span>
+            <span style={{ color: '#6E9599', fontSize: 10.5 }}>{d.when ? (d.needed ? 'applies' : WHEN_LABEL[d.when]) : d.who}</span>
+          </div>
+        ))}
+      </div>
+      <div className="scn-desc" style={{ marginTop: 8 }}>Managed by {CONTROL_TOWER.owner} · updated {CONTROL_TOWER.updated}. Changes reach the app without a release.</div>
+    </div>
+  );
+}
+
 function App() {
   const [screen, setScreen] = useState(START);
   const [sc, setSc] = useState(START_SC);
@@ -99,6 +122,7 @@ function App() {
                 </button>
               ))}
             </div>
+            <ControlTower sc={sc} data={data} set={set} />
             <div className="panel">
               <h3>Rule engine log <small>{logs.length} entries</small></h3>
               <div className="log" ref={logRef}>

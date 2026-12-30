@@ -165,14 +165,14 @@ function Lead3({ go }) {
   const maxT = Math.min(30, 60 - ARJUN.age);
   const submit = () => {
     if (!ok) return;
-    set({ ...f, ask: Math.min(loan, cap), tenure: f.tenure });
+    set({ ...f, txnType: f.purpose, ask: Math.min(loan, cap), tenure: f.tenure });
     if (f.owners !== 'Just me') log('L-11', `Owners: ${f.owners.toLowerCase()} → co-applicant mandatory after the offer`, 'FLAG');
     log('L-02', `Age ${ARJUN.age} + ${f.tenure} yrs = ${ARJUN.age + f.tenure} ≤ 60`, 'PASS');
     log('L-03', `PIN ${f.pin} serviceable · branch ≤ 50 km`, 'PASS');
     log('L-04', `${f.ptype}, value ${lakhS(price)} within ₹5L–₹5Cr`, 'PASS');
     log('L-05', `Indicative LTV ${(loan / price * 100).toFixed(0)}% vs cap ${ltvCap(price) * 100}%`, loan <= cap ? 'PASS' : 'SOFT');
     log('L-08', 'Velocity / device / email checks clean', 'PASS');
-    log('L-10', `Seller = ${f.rel.toLowerCase()} → ${f.rel === 'Relative' ? 'REL_PARTY=Y' : f.rel === 'Neighbour' ? 'NEIGHBOUR_SALE=Y' : 'no flag'} · TXN_TYPE=RESALE`, f.rel === 'Other' ? 'PASS' : 'FLAG');
+    log('L-10', `Seller = ${f.rel.toLowerCase()} → ${f.rel === 'Relative' ? 'REL_PARTY=Y' : f.rel === 'Neighbour' ? 'NEIGHBOUR_SALE=Y' : 'no flag'} · TXN_TYPE=${CONTROL_TOWER.types[f.purpose].code}`, f.rel === 'Other' ? 'PASS' : 'FLAG');
     go('eligLoad');
   };
   return (
@@ -183,7 +183,7 @@ function Lead3({ go }) {
           <Seg value={f.purpose} onChange={(v) => setF({ ...f, purpose: v })} options={[
             { v: 'resale', l: 'Buy a resale home' }, { v: 'builder', l: 'Buy from a builder' },
             { v: 'plot', l: 'Plot + construction' }, { v: 'bt', l: 'Transfer my loan' }]} />
-          {f.purpose !== 'resale' && <div className="hint warn">This prototype walks the resale journey. Builder, plot and transfer cases switch seller checks off and stage-wise payouts on.</div>}
+          {f.purpose !== 'resale' && <div className="hint warn">Property papers will follow the {CONTROL_TOWER.types[f.purpose].label.toLowerCase()} checklist. The rest of this prototype walks the resale journey.</div>}
         </div>
         <div className="field"><div className="lab">Property type</div>
           <Seg value={f.ptype} onChange={(v) => setF({ ...f, ptype: v })} options={['Independent house', 'Flat', 'Plot + construction']} /></div>

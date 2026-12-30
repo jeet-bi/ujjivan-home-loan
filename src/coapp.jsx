@@ -207,7 +207,7 @@ function Offer({ go }) {
     <div className="app">
       <div className="o2-hero">
         <div className="o2-top"><div className="o2-back" onClick={() => go('fin')}><Ic k="back" s={15} c="#fff" /></div><div className="o2-eyebrow">IN-PRINCIPLE SANCTION</div><div style={{ width: 32 }} /></div>
-        <div className="o2-matched"><span className="o2-pulse" /> Decided in 4 min 52 s · no human review needed</div>
+        <div className="o2-matched"><span className="o2-pulse" /> {data.finManual ? 'Income reviewed by our credit team · then decided by the engine' : 'Decided in 4 min 52 s · no human review needed'}</div>
         <div className="o2-approved">Congratulations {ARJUN.first}, you&rsquo;re approved for</div>
         <div className="o2-amount">{inr(amt)}</div>
         <div className="o2-amtlabel">home loan · subject to property clearance</div>

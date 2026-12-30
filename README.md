@@ -21,10 +21,10 @@ Deep links let you start anywhere: `index.html#<screen>&<scenario>`, for example
 |---|---|---|
 | 1 · Lead | `web`, `lead1`–`lead3`, `eligLoad`, `elig` | ujjivansfb.in landing page → 3-screen lead form (mobile OTP, work and income, the home, who will own it). Entering the mobile OTP on screen 1 is the consent to be contacted (call, SMS, WhatsApp, email) and to the Terms of Use and Privacy Notice (`L-00`); there are no consent ticks later → eligibility estimate with a down-payment slider. No PAN is asked in the lead. |
 | 2 · Applicant KYC | `kyc` | One hub: PAN → Aadhaar via DigiLocker (the intro also lists Aadhaar OTP e-KYC, Aadhaar face authentication and video KYC as other ways; they are shown, not walked) → liveness selfie → consents (bureau and Account Aggregator on separate toggles; nothing fetched yet) → **Submit KYC** |
-| 3 · KYC decision & financial data | `kycDecision`, `fin` | A short engine on hard rules only (PAN, Aadhaar match, liveness, sanctions, bureau hard rules, fraud). PASS or MANUAL continues; FAIL ends with a neutral message and no fee. Then AA fetch (statement upload fallback), EPFO and three salary slips, and the four parallel lanes. |
+| 3 · KYC decision & financial data | `kycDecision`, `fin` | A short engine on hard rules only (PAN, Aadhaar match, liveness, sanctions, bureau hard rules, fraud). PASS or MANUAL continues; FAIL ends with a neutral message and no fee. Then the financial data steps (see *Financial data* below): AA fetch or several statement PDFs, a UAN lookup from PAN, EPFO consent only when a UAN exists, three salary slips read by OCR (or the no-slips path), the four parallel lanes and a final cross-check across sources. |
 | 4 · Early BRE, sanction & co-applicant | `uw`, `offer`, `coapp`, `coappKyc`, `rerun` | The four-layer engine ends on the **in-principle sanction page** (same design as before: amount, rate, tenure, EMI, "how we decided"), with two buttons: **Lock this offer** (primary, solid) and **Increase loan amount** (secondary, bordered). Mandatory co-applicant check runs first. Lock skips the co-applicant, so it carries the two-touch nudge; Increase leads to the co-applicant step, which triggers the documents their occupation needs. Co-applicants join by invite link or "do it with me" on the same phone; the offer is re-run with their income. |
 | 5 · Lock offer, login fee & letter | `lock`, `ips` | Three short steps with a progress bar. **1 · Your loan:** EMI shown large, amount slider and tenure chips (a tenure past the age limit asks for a younger earning co-applicant or caps the tenure). **2 · Login fee:** ₹5,900 incl. GST, what it gets you (offer reserved 45 days, letter straight away, one fee for all co-applicants), non-refundable, breakdown on tap, one tick box. **3 · Pay:** UPI, card or net banking (simulated). A success screen confirms the lock, then the in-principle letter lists co-applicants. |
-| 6 · Property & legal | `prop`, `propEngine`, `cleared` | Property papers (OCR), seller invite (link, with the valuer's QR as fallback), valuer visit tracker, legal workstreams → property engine |
+| 6 · Property & legal | `prop`, `propEngine`, `cleared` | Property papers (OCR) from the Control Tower checklist for the transaction type, seller invite (link, with the valuer's QR as fallback), valuer visit tracker, legal workstreams → property engine |
 | 7 · Final offer & KFS | `final` | Key Facts Statement (EN/HI/MR), read-to-end, accepted by OTP |
 | 8 · e-Sign & mandate | `sign` | Aadhaar e-sign of the document pack (registered on NeSL), and an e-NACH mandate |
 | 9 · Disbursement | `dcheck`, `reg`, `done` | The 18 pre-disbursement checks, registration day at the sub-registrar, RTGS to the payee(s), welcome details |
@@ -50,7 +50,8 @@ All of the policy below is data in `src/data.jsx` (`PERSONAS`, `OCCUPATIONS`, `C
 |---|---|
 | Happy path | Straight-through; the only human touches are the valuer visit and registration day |
 | Face match 68 | Selfie lands in the 65–79 grey zone → assisted call → re-KYC link → retake scores 89 |
-| Salary bank not on AA | Upload a statement PDF instead; tamper checks run on it |
+| Salary bank not on AA | Upload statement PDFs instead (two files cover 12 months); page 1 of each is read for the name before the file is accepted |
+| No UAN linked to PAN | The UAN lookup finds nothing, so EPFO consent is never asked; employment comes from slips and the bank salary narration |
 | EMI from a different account | Reverse penny drop proves the same holder; the mandate is tagged NON_SALARY |
 | Valuation 88% of price | Counter-offer at ₹19.8 lakh, accepted in the app |
 | Seller's house mortgaged | SBI foreclosure letter; the payout is split, the seller's lender first |
@@ -59,7 +60,21 @@ All of the policy below is data in `src/data.jsx` (`PERSONAS`, `OCCUPATIONS`, `C
 | Joint owner, co-applicant mandatory | Lead says "Jointly with spouse", so the co-applicant step opens with no skip. Kavya gets an invite link; Arjun locks and pays while Kavya is pending, and the offer re-runs when Kavya finishes (it stays at ₹22.5L, capped by the property value) |
 | Customer skips | Price ₹45L. Arjun taps "Lock this offer" → touch 1 → No → touch 2 → Skip → locks ₹33L and pays |
 
-Demo chips on the phone also let you force a KYC-decision fail (stage 2 hub) and a co-applicant bureau fail (co-applicant KYC hub).
+Demo chips on the phone also let you force a KYC-decision fail (stage 2 hub), a co-applicant bureau fail (co-applicant KYC hub), a bank statement in another name, and a salary slip in another name (stage 3).
+
+## Financial data (stage 3)
+
+- **Bank statements, one or many PDFs.** AA is the default. If AA is down, or the customer taps "Upload statement PDFs instead", they can add as many PDFs as they downloaded (busy accounts often export several). A 12-month coverage bar shows what is missing. OCR reads **page 1** of each file for holder name, account and period. A name below 85 against the KYC record is rejected straight away with "Name mismatch" (`F-14`), before anything is submitted. Each file also runs fraud checks (producer, fonts, running balance, account number, `F-15`), and the files are checked together for the same account and continuous periods (`F-01`).
+- **UAN from PAN first.** The UAN is looked up from the PAN (`E-00`). EPFO consent is asked only when a UAN is found; otherwise EPFO is skipped and employment comes from slips and the bank salary narration.
+- **Salary slips by OCR.** Each slip is read and its name triangulated with KYC; employer is checked against EPFO or the narration, and net pay against bank credits (`F-13-<month>`). A slip in another name is rejected with "Name mismatch" and a Replace button.
+- **"I don't have salary slips".** A sheet explains the consequence. The persona switches from Salaried to Cash salary (`F-16`). The customer can upload an employer certificate (OCR, `F-17`) or skip it. Either way STP stops at the financial data stage: a credit officer reviews the income (demo button approves it), and the sanction page says the income was reviewed by credit.
+- **Final cross-check.** After the four lanes, name, employer, monthly income and existing EMIs are compared across bank, bureau, salary slips (or employer certificate) and EPFO (`T-01` to `T-04`). Missing sources show as "Not provided" or "No UAN on PAN"; in the no-slips path income shows "Needs review".
+
+## Property papers from the Control Tower
+
+The documents asked for in "Property papers" are defined per transaction type (resale, builder, plot + construction, balance transfer) in `CONTROL_TOWER` in `data.jsx`, with conditional documents (flats only, seller has a loan, ready-to-move). The lead's "I want to" choice sets the type. The console has a **Control tower** panel that shows the live checklist and lets you switch the type; ops would change this list without an app release. Documents others provide (seller, builder, Ujjivan) are listed separately, and the checklist version is logged (`P-00`).
+
+The BRE rule book (`rulebook/`) carries the same rules: F-01, F-13 to F-17, E-00 (Stage 2), the T-rules (Golden record & matching), the STP and deviation tables (Stage 3), the Control Tower checklist (Stage 4), personas, and the error catalogue.
 
 ## BRE rule book console
 

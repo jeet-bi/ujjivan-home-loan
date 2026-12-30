@@ -52,6 +52,83 @@ const COAPP_DEMO = {
 const MAX_COAPPS = 2;
 const SALARY_SLIPS = ['Jul 2026', 'Aug 2026', 'Sep 2026'];
 const FIN_DONE = 'CIBIL 762 · salary ₹65,000 verified · EPF active · 3 slips';
+const FIN_MANUAL = 'CIBIL 762 · bank ₹65,000 · no salary slips → credit review';
+
+/* Bank statement PDFs (upload route). OCR reads page 1 only for holder name, account and period;
+   per-file fraud checks run before the file is accepted. A customer with heavy transactions may have several PDFs. */
+const NAME_PASS = 85; // name score needed vs the KYC golden record
+const STMT_FILES = [
+  { id: 's1', file: 'HDFC_Statement_Oct25-Mar26.pdf', size: '1.8 MB', pages: 61, holder: 'ARJUN RAMESH MEHTA', score: 100, acct: 'XXXXXX4417', from: 'Oct 2025', to: 'Mar 2026', months: 6 },
+  { id: 's2', file: 'HDFC_Statement_Apr26-Sep26.pdf', size: '2.1 MB', pages: 66, holder: 'ARJUN R MEHTA', score: 94, acct: 'XXXXXX4417', from: 'Apr 2026', to: 'Sep 2026', months: 6 },
+];
+const STMT_BAD = { id: 'sx', file: 'Statement_Sep26.pdf', size: '0.6 MB', pages: 9, holder: 'RAHUL S VERMA', score: 31, acct: 'XXXXXX7702', from: 'Sep 2026', to: 'Sep 2026', months: 1 };
+const STMT_MONTHS_NEEDED = 12;
+const STMT_FRAUD_CHECKS = ['PDF producer is the bank, not an editor', 'Fonts and layout consistent on every page', 'Running balance recomputes with 0 breaks', 'Account number same as other files'];
+
+/* UAN is looked up from PAN first; the EPFO consent is asked only when a UAN is found */
+const uanFor = (sc) => (sc === 'noUan' ? null : ARJUN.uan);
+
+/* Salary slips: OCR read and name triangulated against the KYC golden record */
+const SLIP_OCR = {
+  'Jul 2026': { name: 'ARJUN RAMESH MEHTA', score: 100, employer: 'Technova Solutions Pvt Ltd', gross: 82000, net: 65000, basic: 26000 },
+  'Aug 2026': { name: 'ARJUN R MEHTA', score: 94, employer: 'Technova Solutions Pvt Ltd', gross: 82000, net: 65000, basic: 26000 },
+  'Sep 2026': { name: 'ARJUN RAMESH MEHTA', score: 100, employer: 'Technova Solutions Pvt Ltd', gross: 82000, net: 65000, basic: 26000 },
+};
+const SLIP_BAD = { name: 'VIKRAM P SHAH', score: 28, employer: 'Technova Solutions Pvt Ltd', gross: 91000, net: 72400, basic: 30000 };
+/* No salary slips: not a regular salaried case any more; employer certificate is optional; STP stops here */
+const NO_SLIP_PERSONA = 'cashSalary';
+const EMP_CERT = { file: 'Technova_Employment_Certificate.pdf', name: 'ARJUN RAMESH MEHTA', score: 100, employer: 'Technova Solutions Pvt Ltd', net: 65000, since: 'Aug 2022' };
+
+/* Property documents by transaction type, managed in the Control Tower (ops changes them without a release).
+   when: a condition on the case; docs with a false condition are shown as "not needed". who: who provides it. */
+const CONTROL_TOWER = {
+  version: 'v3.2', updated: '12 Dec 2026', owner: 'Credit policy ops',
+  types: {
+    resale: { label: 'Resale', code: 'RESALE', docs: [
+      { n: 'Agreement to sell', who: 'You', ocr: 'Price ₹25,00,000 · token ₹1,00,000 paid' },
+      { n: 'Seller’s registered deed', who: 'You', ocr: 'Gift deed 2011 · Suresh Kumar Jain · House 18' },
+      { n: 'Earlier chain deeds (13–30 yrs)', who: 'You', ocr: '1998 municipal allotment · Kamla Devi Jain' },
+      { n: 'Property tax receipt', who: 'You', ocr: '2026-27 · Suresh K Jain · paid' },
+      { n: 'Mutation / khata extract', who: 'You', ocr: 'In the name of Suresh Kumar Jain' },
+      { n: 'Approved building plan', who: 'You', ocr: 'G+1 · 1,450 sq ft sanctioned' },
+      { n: 'Electricity bill', who: 'You', ocr: 'House 18, Shanti Nagar · Sep 2026' },
+      { n: 'Society share certificate and NOC', who: 'You', when: 'flat', ocr: 'Society NOC · no dues' },
+      { n: 'Completion / occupancy certificate', who: 'You', when: 'flat', ocr: 'OC 2019 · municipal corporation' },
+      { n: 'Seller’s lender foreclosure letter', who: 'Seller', when: 'sellerLoan', ocr: 'SBI · ₹6,40,000 to close' },
+    ] },
+    builder: { label: 'Builder (RERA)', code: 'BUILDER_UC', docs: [
+      { n: 'RERA registration certificate', who: 'Builder', ocr: 'P50500012345 · valid till 2029' },
+      { n: 'Registered builder–buyer agreement', who: 'You', ocr: 'Flat 704 · ₹45,00,000' },
+      { n: 'Allotment letter', who: 'Builder', ocr: 'Allotted 12 Aug 2026' },
+      { n: 'Tripartite agreement', who: 'Ujjivan', ocr: 'Buyer · builder · Ujjivan' },
+      { n: 'Payment receipts to builder', who: 'You', ocr: '₹4,50,000 to RERA collection a/c' },
+      { n: 'Latest demand letter', who: 'Builder', ocr: 'Slab 3 · ₹6,75,000 due' },
+      { n: 'Occupancy certificate', who: 'Builder', when: 'readyToMove', ocr: 'OC 2026' },
+    ] },
+    plot: { label: 'Plot + construction', code: 'PLOT_CONSTRUCTION', docs: [
+      { n: 'Plot sale deed / agreement', who: 'You', ocr: 'Plot 22 · 1,200 sq ft' },
+      { n: 'Approved building plan', who: 'You', ocr: 'G+1 sanctioned' },
+      { n: 'Construction estimate (engineer)', who: 'You', ocr: '₹18,40,000 · 4 stages' },
+      { n: 'Non-agricultural (NA) order', who: 'You', ocr: 'NA order 2014' },
+      { n: 'Property tax receipt', who: 'You', ocr: '2026-27 · paid' },
+    ] },
+    bt: { label: 'Balance transfer', code: 'BT', docs: [
+      { n: 'Existing loan sanction letter', who: 'You', ocr: 'Other bank · ₹22,00,000' },
+      { n: 'List of documents (LOD) with current lender', who: 'You', ocr: '9 originals held' },
+      { n: 'Foreclosure letter', who: 'You', ocr: '₹19,40,000 · valid 15 days' },
+      { n: '12-month repayment track', who: 'You', ocr: '12/12 EMIs on time' },
+      { n: 'Copy of registered sale deed', who: 'You', ocr: 'Registered 2021' },
+    ] },
+  },
+};
+/* Which conditional documents apply to this case */
+const propDocsFor = (sc, data) => {
+  const t = CONTROL_TOWER.types[data.txnType] ? data.txnType : 'resale';
+  const ctx = { flat: (data.ptype || DEAL.propertyType) === 'Flat', sellerLoan: sc === 'sellerLoan', readyToMove: false };
+  const docs = CONTROL_TOWER.types[t].docs.map((d) => ({ ...d, needed: !d.when || !!ctx[d.when] }));
+  return { t, type: CONTROL_TOWER.types[t], docs, needed: docs.filter((d) => d.needed), skipped: docs.filter((d) => !d.needed) };
+};
+const WHEN_LABEL = { flat: 'flats only', sellerLoan: 'only if the seller has a loan on the house', readyToMove: 'ready-to-move only' };
 
 /* Applicant persona → co-applicant policy. need: who is mandatory beyond co-owners. */
 const PERSONAS = {
@@ -64,7 +141,7 @@ const PERSONAS = {
   nri: { label: 'NRI', ageLimit: 60, need: 'resident', offered: ['Spouse', 'Parent'] },
 };
 const EMP_PERSONA = { 'Salaried': 'salaried', 'Self-employed professional': 'seProf', 'Self-employed business': 'seBiz' };
-const personaOf = (data) => PERSONAS[EMP_PERSONA[data.emp] || 'salaried'];
+const personaOf = (data) => PERSONAS[data.personaKey || EMP_PERSONA[data.emp] || 'salaried'];
 
 /* Occupation → financial (income can count) or not, and the data lane we run for them */
 const OCCUPATIONS = [
@@ -120,7 +197,8 @@ const SELLER_LENDER = { name: 'SBI Home Loans', foreclosure: 640000, acct: 'SBI 
 const SCENARIOS = [
   { id: 'happy', label: 'Happy path — straight-through', desc: 'Every rule passes. Two planned human touches only: valuer visit and registration day.' },
   { id: 'faceGrey', label: 'Face match 68 → assisted re-KYC (K-06)', desc: 'Selfie in poor light lands in the 65–79 grey zone. A ticket opens, an ops executive calls and sends a scoped "Re-initiate KYC" link; retake scores 89.' },
-  { id: 'aaDown', label: 'Salary bank not live on AA (F-01)', desc: 'Arjun uploads a 12-month e-statement PDF instead; tamper checks run on metadata, fonts and recomputed balances.' },
+  { id: 'aaDown', label: 'Salary bank not live on AA (F-01)', desc: 'Arjun uploads statement PDFs instead (two files cover 12 months). Page 1 of each is read for the holder name before the file is accepted; tamper checks run per file and across files.' },
+  { id: 'noUan', label: 'No UAN linked to PAN → EPFO not asked (E-00)', desc: 'The UAN lookup from PAN finds nothing, so the EPFO consent is never shown. Employment is proved by salary slips and the bank salary narration instead.' },
   { id: 'repayDiff', label: 'EMI from a different account (F-12 / N-01)', desc: 'Repayment account differs from the AA income account. Same-holder proof via reverse penny drop; mandate tagged NON_SALARY.' },
   { id: 'valLow', label: 'Valuation 88% of price → counter-offer (P-01)', desc: 'Valuer reports ₹22.0L. LTV re-computed on valuation, sanction becomes ₹19.8L and own contribution rises; Arjun accepts in-app.' },
   { id: 'sellerLoan', label: "Seller's house is mortgaged → split payout (P-10 / D-10)", desc: "Seller declares an SBI home loan. Foreclosure letter collected; disbursement pays the seller's lender first, balance to the seller." },

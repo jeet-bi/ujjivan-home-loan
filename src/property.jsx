@@ -17,7 +17,7 @@ function PropHub({ go }) {
       <div className="scroll"><div className="flow-body">
         <div className="hub-intro">Your sanction for <b>{lakh(dealFor(sc, data.ask || dealBase(sc).ask, data.tenure || DEAL.tenureYrs, coIncomeOf(data)).sanctioned)}</b> is ready. Now we make sure the house is worth it, the title is clean and the money reaches the right person.</div>
         <HubProgress done={n} total={4} />
-        <Task icon="doc" name="Property papers" tag="You" desc="Agreement to sell, seller’s deed, tax receipt — photos are fine." done={p.docs} onOpen={() => setOpen('docs')} />
+        <Task icon="doc" name="Property papers" tag="You" desc={`${propDocsFor(sc, data).needed.filter((d) => d.who === 'You').length} documents for a ${propDocsFor(sc, data).type.label.toLowerCase()} case — photos are fine.`} done={p.docs} onOpen={() => setOpen('docs')} />
         <Task icon="users" name="Seller verification" tag="Seller" tagOr desc={`Invite ${DEAL.seller.split(' ')[0]} to verify ownership and bank details.`} done={p.seller} wait={p.sellerWait} onOpen={() => setOpen('seller')} />
         <Task icon="home" name="Valuer visit" tag="On site" tagOr desc="Pick a slot. The valuer inspects and photographs the house." done={p.valuer} onOpen={() => setOpen('valuer')} />
         <Task icon="scale" name="Legal & title search" tag="Ujjivan" desc="30-year title chain, encumbrance, court records."
@@ -44,38 +44,42 @@ function PropHub({ go }) {
   );
 }
 
-/* Upload checklist with OCR classification */
-const PROP_DOCS = [
-  ['Agreement to sell', 'Price ₹25,00,000 · token ₹1,00,000 paid'],
-  ['Seller’s registered deed', 'Gift deed 2011 · Suresh Kumar Jain · House 18'],
-  ['Earlier chain deeds', '1998 municipal allotment · Kamla Devi Jain'],
-  ['Property tax receipt', '2026-27 · Suresh K Jain · paid'],
-  ['Mutation / khata extract', 'In the name of Suresh Kumar Jain'],
-  ['Approved building plan', 'G+1 · 1,450 sq ft sanctioned'],
-  ['Electricity bill', 'House 18, Shanti Nagar · Sep 2026'],
-];
+/* Upload checklist with OCR classification. The list comes from the Control Tower for this transaction type
+   (resale, builder, plot + construction, balance transfer); conditional documents appear only when they apply. */
 function PropDocs({ onClose, onDone }) {
-  const { log } = useJ();
+  const { sc, data, log } = useJ();
+  const { type, needed, skipped } = propDocsFor(sc, data);
+  const mine = needed.filter((d) => d.who === 'You');
+  const others = needed.filter((d) => d.who !== 'You');
   const [st, setSt] = useState({});
+  useEffect(() => { log('P-00', `Checklist ${type.code} from Control Tower ${CONTROL_TOWER.version}: ${needed.length} needed (${mine.length} from you)${skipped.length ? `, ${skipped.length} not applicable` : ''}`, 'INFO'); }, []);
   const up = (i) => { setSt((s) => ({ ...s, [i]: 'busy' })); setTimeout(() => setSt((s) => ({ ...s, [i]: 'ok' })), 1100 + i * 120); };
-  const all = PROP_DOCS.every((_, i) => st[i] === 'ok');
+  const all = mine.every((_, i) => st[i] === 'ok');
   return (
     <div className="sub">
-      <SubHead title="Property papers" sub="We read and sort each file as it arrives" tag="OCR" onClose={onClose} />
+      <SubHead title="Property papers" sub={`${type.label} · we read and sort each file`} tag="OCR" onClose={onClose} />
       <div className="scroll"><div className="sub-body">
-        <div className="info-note" style={{ marginBottom: 14 }}><span className="ni"><Ic k="info" s={16} /></span><span>The seller&rsquo;s PAN, Aadhaar and bank details come through <b>his own link</b> — you don&rsquo;t need to collect them.</span></div>
-        {PROP_DOCS.map(([n, ocr], i) => (
-          <div key={n} className={'doc-row' + (st[i] === 'ok' ? ' done' : '')}>
+        <div className="ct-tag"><Ic k="doc" s={12} /> {type.label} checklist · {mine.length} from you</div>
+        {mine.map((d, i) => (
+          <div key={d.n} className={'doc-row' + (st[i] === 'ok' ? ' done' : '')}>
             <div className="di"><Ic k={st[i] === 'ok' ? 'check' : 'doc'} s={18} /></div>
-            <div className="dn"><b>{n}</b>{st[i] === 'ok' ? <span className="ocr">Read: {ocr}</span> : <span>{st[i] === 'busy' ? 'Reading & classifying…' : 'Photo or PDF'}</span>}</div>
+            <div className="dn"><b>{d.n}</b>{st[i] === 'ok' ? <span className="ocr">Read: {d.ocr}</span> : <span>{st[i] === 'busy' ? 'Reading & classifying…' : 'Photo or PDF'}</span>}</div>
             {!st[i] && <button className="mini-btn" onClick={() => up(i)}><Ic k="camera" s={13} /> Add</button>}
             {st[i] === 'busy' && <div className="spin-dark" />}
           </div>
         ))}
-        <div className="hint">Completion / occupancy certificate: not applicable for this house.</div>
-        <div className="center"><DemoChip onClick={() => PROP_DOCS.forEach((_, i) => !st[i] && up(i))}>Upload all of Arjun&rsquo;s papers</DemoChip></div>
+        {others.length > 0 && <Fragment>
+          <div className="kv-title" style={{ marginTop: 12 }}>We collect these from others</div>
+          {others.map((d) => (
+            <div key={d.n} className="doc-row"><div className="di"><Ic k="users" s={16} /></div>
+              <div className="dn"><b>{d.n}<span className="who">{d.who}</span></b><span>{d.who === 'Seller' ? 'Through the seller’s own link' : d.who === 'Builder' ? 'Requested from the builder' : 'Prepared by Ujjivan'}</span></div></div>
+          ))}
+        </Fragment>}
+        <div className="info-note" style={{ margin: '12px 0' }}><span className="ni"><Ic k="info" s={16} /></span><span>The seller&rsquo;s PAN, Aadhaar and bank details come through <b>their own link</b> — you don&rsquo;t need to collect them.</span></div>
+        {skipped.length > 0 && <div className="hint">Not needed for this {(data.ptype || DEAL.propertyType).toLowerCase()}: {skipped.map((d) => `${d.n} (${WHEN_LABEL[d.when]})`).join(' · ')}.</div>}
+        <div className="center"><DemoChip onClick={() => mine.forEach((_, i) => !st[i] && up(i))}>Upload all of Arjun&rsquo;s papers</DemoChip></div>
       </div></div>
-      <div className="sub-cta"><button className={'btn teal' + (all ? '' : ' off')} onClick={() => { if (!all) return; log('P-16', '7 uploads · tamper score below threshold', 'PASS'); onDone('7 papers read · owner Suresh Kumar Jain'); }}>Submit papers</button></div>
+      <div className="sub-cta"><button className={'btn teal' + (all ? '' : ' off')} onClick={() => { if (!all) return; log('P-16', `${mine.length} uploads · tamper score below threshold`, 'PASS'); onDone(`${mine.length} papers read · ${type.label.toLowerCase()} checklist`); }}>Submit papers</button></div>
     </div>
   );
 }
